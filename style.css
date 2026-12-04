@@ -1,0 +1,44 @@
+body { margin: 0; overflow: hidden; background-color: #87CEEB; font-family: Arial, sans-serif; user-select: none; }
+
+#ui-layer {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; display: flex; flex-direction: column; align-items: center;
+}
+
+#info {
+    background: rgba(0, 0, 0, 0.7); padding: 10px 30px; margin-top: 20px;
+    border-radius: 5px; text-align: center; color: #fff;
+    border: 1px solid #fff; font-size: 20px; font-weight: bold;
+}
+
+#aim {
+    position: absolute; top: 50%; left: 50%; width: 4px; height: 4px;
+    background: #0f0; border-radius: 50%; transform: translate(-50%, -50%);
+    box-shadow: 0 0 4px #000; transition: opacity 0.2s;
+}
+
+#start-screen {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(0, 0, 0, 0.8); color: white;
+    display: flex; justify-content: center; align-items: center; flex-direction: column;
+    z-index: 100; pointer-events: auto; cursor: pointer;
+}
+
+#start-screen h1 { font-size: 50px; margin:0; }
+
+.btn {
+    border: 2px solid #fff; padding: 15px 40px; margin-top: 20px;
+    font-size: 24px; color: #fff; background: transparent;
+    text-transform: uppercase; cursor: pointer;
+}
+.btn:hover { background: #fff; color: #000; }
+
+#damage-overlay {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle, transparent 50%, red 150%);
+    opacity: 0; pointer-events: none; transition: opacity 0.1s;
+}
+
+.controls-hint {
+    margin-top: 10px; font-size: 14px; opacity: 0.8; text-shadow: 1px 1px 0 #000; color: #eee;
+}

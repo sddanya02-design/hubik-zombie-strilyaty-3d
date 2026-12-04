@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>Губік зомбі стріляти 3D</title>
+    <link rel="stylesheet" href="style.css">
+    <style>
+        /* Стилі для магазину */
+        #shop-menu {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.9); padding: 20px; border: 2px solid #0ff;
+            display: none; flex-direction: column; gap: 10px; color: white;
+            z-index: 150; width: 400px; text-align: center;
+        }
+        #shop-menu h2 { margin: 0 0 15px 0; color: #0ff; text-transform: uppercase; }
+        .shop-item {
+            display: flex; justify-content: space-between; align-items: center;
+            background: #333; padding: 10px; border: 1px solid #555;
+        }
+        .shop-btn {
+            background: #0a0; color: white; border: none; padding: 5px 15px;
+            cursor: pointer; font-weight: bold;
+        }
+        .shop-btn:disabled { background: #555; cursor: not-allowed; }
+        .shop-btn.owned { background: #0055ff; }
+        
+        #close-shop-btn {
+            margin-top: 20px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer;
+        }
+
+        #game-over {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(50, 0, 0, 0.9); color: white;
+            display: none; 
+            justify-content: center; align-items: center; flex-direction: column;
+            z-index: 200; pointer-events: auto;
+        }
+        #game-over h1 { font-size: 60px; color: red; margin-bottom: 10px; text-shadow: 2px 2px 0 #000; }
+        #restart-btn {
+            background: #fff; color: #000; padding: 15px 40px; font-size: 24px;
+            border: none; cursor: pointer; text-transform: uppercase; font-weight: bold;
+        }
+        #restart-btn:hover { background: #ccc; }
+    </style>
+</head>
+<body>
+
+    <div id="damage-overlay"></div>
+
+    <div id="shop-menu">
+        <h2>Магазин зброї</h2>
+        <div id="shop-items"></div>
+        <button id="close-shop-btn">ЗАКРИТИ (Esc)</button>
+    </div>
+
+    <div id="start-screen">
+        <h1 style="color:#0f0;">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
+        <div class="btn">ПОЧАТИ ГРУ</div>
+    </div>
+
+    <div id="game-over">
+        <h1>ВАС З'ЇЛИ!</h1>
+        <p style="font-size: 24px; margin-bottom: 30px;">Рахунок: <span id="final-score">0</span></p>
+        <button id="restart-btn">СПРОБУВАТИ ЗНОВУ</button>
+    </div>
+
+    <div id="ui-layer">
+        <div id="info">
+            HP: <span id="hp" style="color:#f44">100</span> |
+            MONEY: <span id="money" style="color:#0f0">$0</span> |
+            SCORE: <span id="score" style="color:#fd0">0</span> |
+            WEAPON: <span id="weapon" style="color:#0ff">GLOCK</span>
+        </div>
+        <div class="controls-hint">
+            [1-5] Зброя | [Space] Стрибок | [C] Камера | [WASD] Рух | [Esc] Пауза
+        </div>
+        <div id="aim"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module" src="./js/main.js"></script>
+</body>
+</html>
