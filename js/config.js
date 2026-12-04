@@ -14,6 +14,7 @@ export const CONFIG = {
   zombieSpawnChance: 0.013,
   zombieMinSpawnDist: 40.0,
   zombieBaseReward: 15,
+  zombieRewardMultiplier: 1.1,
 
   zombieAggroRange: 45.0,
   zombieProvokedRange: 90.0,
@@ -41,6 +42,10 @@ export const CONFIG = {
   burnDPS: 1.5,
   slowDuration: 3.5,
   slowFactor: 0.35,
+
+  thornyBushChance: 0.3,
+  thornyBushDPS: 1.0,
+  thornyBushSlowFactor: 0.7,
 };
 
 export const weapons = {
@@ -73,7 +78,7 @@ export const weapons = {
     count: 6,
     type: "standard",
     magSize: 6,
-    ammoPrice: 120,
+    ammoPrice: 110,
     reloadTime: 1.5,
     pose: {
       rRot: new THREE.Euler(1.5, -0.2, 0),
