@@ -7,16 +7,16 @@ export const CONFIG = {
   camDist3rd: 4.5,
   gravity: 40.0,
   jumpForce: 15.0,
-  playAreaHalf: 98,
+  playAreaHalf: 149,
 
   zombieBaseSpeed: 4.0,
   zombieWanderSpeed: 2.0,
-  zombieSpawnChance: 0.01,
+  zombieSpawnChance: 0.013,
   zombieMinSpawnDist: 40.0,
   zombieBaseReward: 15,
 
-  zombieAggroRange: 40.0,
-  zombieProvokedRange: 80.0,
+  zombieAggroRange: 45.0,
+  zombieProvokedRange: 90.0,
   zombieAttackRange: 2.5,
   zombieAttackCooldown: 1.5,
 
@@ -28,14 +28,19 @@ export const CONFIG = {
   zombieKnockbackFactor: 0.4,
   zombieMaxAirVelocityY: 8.0,
 
-  coinSpawnChance: 0.002,
+  coinSpawnChance: 0.003,
   coinValue: 50,
 
-  difficultyRampMinutes: 30,
-  difficultyMin: 0.25,
+  difficultyRampMinutes: 15,
+  difficultyMin: 0.5,
 
   treeRespawnTime: 45,
   treeBaseHp: 60,
+
+  burnDuration: 4.0,
+  burnDPS: 1.5,
+  slowDuration: 3.5,
+  slowFactor: 0.35,
 };
 
 export const weapons = {
@@ -49,6 +54,9 @@ export const weapons = {
     spread: 0.01,
     count: 1,
     type: "standard",
+    magSize: 12,
+    ammoPrice: 0,
+    reloadTime: 1.5,
     pose: {
       rRot: new THREE.Euler(1.5, 0.1, 0),
       lRot: new THREE.Euler(1.5, -0.5, 0),
@@ -56,7 +64,7 @@ export const weapons = {
   },
   2: {
     name: "SHOTGUN",
-    price: 1200,
+    price: 600,
     color: 0xff6600,
     delay: 800,
     damage: 15,
@@ -64,6 +72,9 @@ export const weapons = {
     spread: 0.15,
     count: 6,
     type: "standard",
+    magSize: 6,
+    ammoPrice: 120,
+    reloadTime: 1.5,
     pose: {
       rRot: new THREE.Euler(1.5, -0.2, 0),
       lRot: new THREE.Euler(1.5, -0.6, -0.3),
@@ -71,7 +82,7 @@ export const weapons = {
   },
   3: {
     name: "MINIGUN",
-    price: 4500,
+    price: 2500,
     color: 0xaa00ff,
     delay: 50,
     damage: 8,
@@ -79,6 +90,9 @@ export const weapons = {
     spread: 0.08,
     count: 1,
     type: "standard",
+    magSize: 100,
+    ammoPrice: 200,
+    reloadTime: 3.5,
     pose: {
       rRot: new THREE.Euler(1.5, 0, 0),
       lRot: new THREE.Euler(1.3, -0.5, 0),
@@ -86,7 +100,7 @@ export const weapons = {
   },
   4: {
     name: "AK-47",
-    price: 2500,
+    price: 1200,
     color: 0xffaa00,
     delay: 150,
     damage: 22,
@@ -94,6 +108,9 @@ export const weapons = {
     spread: 0.03,
     count: 1,
     type: "standard",
+    magSize: 25,
+    ammoPrice: 80,
+    reloadTime: 2.0,
     pose: {
       rRot: new THREE.Euler(1.5, -0.3, 0),
       lRot: new THREE.Euler(1.5, -0.8, -0.2),
@@ -101,7 +118,7 @@ export const weapons = {
   },
   5: {
     name: "SNIPER",
-    price: 5000,
+    price: 2500,
     color: 0x00ccff,
     delay: 1200,
     damage: 150,
@@ -110,6 +127,9 @@ export const weapons = {
     count: 1,
     type: "standard",
     hasScope: true,
+    magSize: 5,
+    ammoPrice: 150,
+    reloadTime: 2.5,
     pose: {
       rRot: new THREE.Euler(1.5, -0.3, 0),
       lRot: new THREE.Euler(1.5, -0.8, -0.2),
@@ -117,7 +137,7 @@ export const weapons = {
   },
   6: {
     name: "BAZOOKA",
-    price: 8000,
+    price: 4000,
     color: 0x777777,
     delay: 1500,
     damage: 150,
@@ -126,6 +146,9 @@ export const weapons = {
     count: 1,
     type: "explosive",
     aoe: 10.0,
+    magSize: 1,
+    ammoPrice: 300,
+    reloadTime: 2.0,
     pose: {
       rRot: new THREE.Euler(1.57, 0, 0),
       lRot: new THREE.Euler(1.2, -0.5, 0),

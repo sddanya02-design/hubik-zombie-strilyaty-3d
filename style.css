@@ -16,33 +16,125 @@ canvas {
 
 #damage-overlay {
   position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-  background: radial-gradient(ellipse at center, transparent 40%, rgba(255,0,0,0.7) 100%);
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 40%,
+    rgba(255, 0, 0, 0.7) 100%
+  );
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.05s;
   z-index: 80;
 }
+#burn-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 30%,
+    rgba(255, 80, 0, 0.55) 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.4s;
+  z-index: 79;
+  animation: flicker 0.3s infinite alternate;
+}
+@keyframes flicker {
+  0% {
+    opacity: var(--b-op, 0);
+  }
+  100% {
+    opacity: calc(var(--b-op, 0) * 0.75);
+  }
+}
+#slow-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(
+    ellipse at center,
+    transparent 30%,
+    rgba(80, 180, 255, 0.45) 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.5s;
+  z-index: 78;
+}
 
 #start-screen {
   position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-  background: rgba(0, 0, 0, 0.75);
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.82);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   z-index: 100;
+  overflow-y: auto;
+  padding: 20px;
 }
-
 #start-screen h1 {
-  font-size: 52px;
-  text-shadow: 0 0 20px currentColor, 2px 2px 0 #000;
-  margin-bottom: 30px;
+  font-size: 48px;
+  text-shadow:
+    0 0 20px currentColor,
+    2px 2px 0 #000;
+  margin-bottom: 10px;
   letter-spacing: 3px;
   text-transform: uppercase;
+}
+#version-badge {
+  display: inline-block;
+  background: rgba(0, 255, 0, 0.12);
+  border: 1px solid #0f0;
+  color: #0f0;
+  font-size: 13px;
+  padding: 3px 12px;
+  border-radius: 12px;
+  letter-spacing: 2px;
+  margin-bottom: 18px;
+  font-weight: bold;
+}
+#changelog {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 6px;
+  padding: 14px 20px;
+  max-width: 520px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 13px;
+  line-height: 1.7;
+  text-align: left;
+}
+.cl-title {
+  font-size: 15px;
+  font-weight: bold;
+  color: #0ff;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+  text-align: center;
+}
+#changelog ul {
+  padding-left: 18px;
+}
+#changelog li {
+  margin-bottom: 3px;
+}
+#changelog b {
+  color: #fff;
 }
 
 .btn {
@@ -53,7 +145,9 @@ canvas {
   cursor: pointer;
   letter-spacing: 2px;
   text-transform: uppercase;
-  transition: background 0.2s, box-shadow 0.2s;
+  transition:
+    background 0.2s,
+    box-shadow 0.2s;
   font-family: "Courier New", Courier, monospace;
 }
 .btn:hover {
@@ -63,19 +157,21 @@ canvas {
 
 #ui-layer {
   position: absolute;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
   z-index: 50;
 }
-
 #info {
   position: absolute;
-  top: 14px; left: 50%;
+  top: 14px;
+  left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.65);
   padding: 8px 20px;
-  border: 1px solid rgba(255,255,255,0.15);
+  border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 4px;
   color: #fff;
   font-size: 15px;
@@ -85,14 +181,78 @@ canvas {
   backdrop-filter: blur(4px);
 }
 
+#ammo-wrap {
+  position: absolute;
+  bottom: 88px;
+  right: 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+#ammo-display {
+  font-family: "Courier New", monospace;
+  font-size: 26px;
+  font-weight: bold;
+  color: #fff;
+  text-shadow:
+    0 0 8px rgba(255, 255, 255, 0.4),
+    1px 1px 3px #000;
+  letter-spacing: 2px;
+}
+#ammo-display.low {
+  color: #ff4444;
+  animation: ammo-pulse 0.5s infinite;
+}
+@keyframes ammo-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+#reload-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+#reload-label {
+  font-size: 11px;
+  color: #ffcc00;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  text-shadow: 0 0 6px #ffcc00;
+}
+#reload-bar-bg {
+  width: 120px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+#reload-bar {
+  height: 100%;
+  width: 0%;
+  background: #ffcc00;
+  border-radius: 3px;
+  transition: width 0.05s linear;
+  box-shadow: 0 0 6px #ffcc00;
+}
+
 .controls-hint {
   position: absolute;
-  bottom: 90px; left: 50%;
+  bottom: 110px;
+  left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.55);
   padding: 5px 14px;
   border-radius: 3px;
-  color: rgba(255,255,255,0.55);
+  color: rgba(255, 255, 255, 0.5);
   font-size: 11px;
   white-space: nowrap;
   letter-spacing: 0.3px;
@@ -100,33 +260,33 @@ canvas {
 
 #aim {
   position: absolute;
-  top: 50%; left: 50%;
+  top: 50%;
+  left: 50%;
   transform: translate(-50%, -50%);
-  width: 18px; height: 18px;
+  width: 18px;
+  height: 18px;
   pointer-events: none;
 }
-#aim::before, #aim::after {
+#aim::before,
+#aim::after {
   content: "";
   position: absolute;
   background: rgba(255, 255, 255, 0.9);
-  box-shadow: 0 0 3px rgba(0,0,0,0.8);
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
 }
 #aim::before {
-  width: 2px; height: 18px;
-  left: 50%; top: 0;
+  width: 2px;
+  height: 18px;
+  left: 50%;
+  top: 0;
   transform: translateX(-50%);
 }
 #aim::after {
-  width: 18px; height: 2px;
-  top: 50%; left: 0;
+  width: 18px;
+  height: 2px;
+  top: 50%;
+  left: 0;
   transform: translateY(-50%);
-}
-
-#aim {
-  position: absolute;
-  top: 50%; left: 50%;
-  transform: translate(-50%, -50%);
-  pointer-events: none;
 }
 
 #hotbar {
@@ -141,13 +301,14 @@ canvas {
   background: rgba(0, 0, 0, 0.7);
   border: 2px solid rgba(255, 255, 255, 0.25);
   border-radius: 6px;
-  box-shadow: 0 4px 20px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.05);
+  box-shadow:
+    0 4px 20px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
-
 .hotbar-cell {
   position: relative;
   width: 58px;
-  height: 58px;
+  height: 64px;
   background: rgba(40, 40, 40, 0.8);
   border: 2px solid rgba(255, 255, 255, 0.12);
   border-radius: 4px;
@@ -156,29 +317,32 @@ canvas {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    transform 0.1s;
   overflow: hidden;
 }
-
 .hotbar-cell:hover {
   border-color: rgba(255, 255, 255, 0.4);
   background: rgba(60, 60, 60, 0.9);
 }
-
 .hotbar-cell.active {
   border-color: #fff;
   background: rgba(255, 255, 255, 0.12);
-  box-shadow: 0 0 10px rgba(255,255,255,0.25), inset 0 0 8px rgba(255,255,255,0.05);
+  box-shadow:
+    0 0 10px rgba(255, 255, 255, 0.25),
+    inset 0 0 8px rgba(255, 255, 255, 0.05);
   transform: translateY(-2px);
 }
-
-.hotbar-cell.owned .hotbar-icon {
-  filter: brightness(1.1);
+.hotbar-cell.active.reloading {
+  border-color: #ffcc00;
+  box-shadow: 0 0 10px rgba(255, 204, 0, 0.5);
 }
-
 .hotbar-num {
   position: absolute;
-  top: 2px; left: 4px;
+  top: 2px;
+  left: 4px;
   color: rgba(255, 255, 255, 0.6);
   font-size: 10px;
   font-weight: bold;
@@ -186,7 +350,6 @@ canvas {
   z-index: 2;
   text-shadow: 1px 1px 2px #000;
 }
-
 .hotbar-icon {
   width: 44px;
   height: 36px;
@@ -198,15 +361,13 @@ canvas {
   filter: grayscale(0.5);
   transition: opacity 0.2s;
 }
-
 .hotbar-cell.owned .hotbar-icon {
   opacity: 1;
   filter: none;
 }
-
 .hotbar-name {
   position: absolute;
-  bottom: 2px;
+  bottom: 12px;
   font-size: 7px;
   color: rgba(255, 255, 255, 0.45);
   text-transform: uppercase;
@@ -217,7 +378,18 @@ canvas {
   max-width: 56px;
   text-align: center;
 }
-
 .hotbar-cell.active .hotbar-name {
   color: rgba(255, 255, 255, 0.8);
+}
+.hotbar-ammo {
+  position: absolute;
+  bottom: 2px;
+  font-size: 8px;
+  color: rgba(255, 200, 80, 0.85);
+  font-family: "Courier New", monospace;
+  text-align: center;
+  white-space: nowrap;
+}
+.hotbar-ammo.empty {
+  color: #f44;
 }
