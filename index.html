@@ -1,91 +1,239 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="uk">
-<head>
-    <meta charset="UTF-8">
-    <title>Губік зомбі стріляти 3D</title>
-    <link rel="stylesheet" href="style.css">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="description" content="Губік Зомбі Стріляти 3D — браузерна 3D гра про виживання проти зомбі" />
+    <title>Губік Зомбі Стріляти 3D</title>
+    <link rel="stylesheet" href="style.css" />
     <style>
-        /* Стилі для магазину */
-        #shop-menu {
-            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-            background: rgba(0, 0, 0, 0.9); padding: 20px; border: 2px solid #0ff;
-            display: none; flex-direction: column; gap: 10px; color: white;
-            z-index: 150; width: 400px; text-align: center;
-        }
-        #shop-menu h2 { margin: 0 0 15px 0; color: #0ff; text-transform: uppercase; }
-        .shop-item {
-            display: flex; justify-content: space-between; align-items: center;
-            background: #333; padding: 10px; border: 1px solid #555;
-        }
-        .shop-btn {
-            background: #0a0; color: white; border: none; padding: 5px 15px;
-            cursor: pointer; font-weight: bold;
-        }
-        .shop-btn:disabled { background: #555; cursor: not-allowed; }
-        .shop-btn.owned { background: #0055ff; }
-        
-        #close-shop-btn {
-            margin-top: 20px; padding: 10px; background: #f00; color: white; border: none; cursor: pointer;
-        }
+      #shop-menu {
+        position: absolute;
+        top: 50%; left: 50%;
+        transform: translate(-50%, -50%);
+        background: rgba(0, 0, 0, 0.92);
+        padding: 24px;
+        border: 2px solid #0ff;
+        box-shadow: 0 0 30px rgba(0,255,255,0.3), inset 0 0 20px rgba(0,0,0,0.8);
+        display: none;
+        flex-direction: column;
+        gap: 10px;
+        color: white;
+        z-index: 150;
+        width: 440px;
+        text-align: center;
+        border-radius: 4px;
+      }
+      #shop-menu h2 {
+        margin: 0 0 15px 0;
+        color: #0ff;
+        text-transform: uppercase;
+        letter-spacing: 3px;
+        font-size: 22px;
+        text-shadow: 0 0 10px #0ff;
+      }
+      .shop-item {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        background: rgba(255,255,255,0.05);
+        padding: 10px 14px;
+        border: 1px solid #333;
+        border-radius: 3px;
+        transition: background 0.2s;
+      }
+      .shop-item:hover { background: rgba(255,255,255,0.1); }
+      .shop-item span:first-child { font-weight: bold; letter-spacing: 1px; }
+      .shop-btn {
+        background: #0a0;
+        color: white;
+        border: none;
+        padding: 6px 18px;
+        cursor: pointer;
+        font-weight: bold;
+        border-radius: 3px;
+        transition: background 0.2s, transform 0.1s;
+        font-size: 13px;
+      }
+      .shop-btn:hover:not(:disabled) { background: #0d0; transform: scale(1.05); }
+      .shop-btn:disabled { background: #444; cursor: not-allowed; }
+      .shop-btn.owned { background: #0055ff; cursor: default; }
+      #close-shop-btn {
+        margin-top: 16px;
+        padding: 10px;
+        background: #800;
+        color: white;
+        border: none;
+        cursor: pointer;
+        border-radius: 3px;
+        font-weight: bold;
+        letter-spacing: 1px;
+        transition: background 0.2s;
+      }
+      #close-shop-btn:hover { background: #f00; }
 
-        #game-over {
-            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(50, 0, 0, 0.9); color: white;
-            display: none; 
-            justify-content: center; align-items: center; flex-direction: column;
-            z-index: 200; pointer-events: auto;
-        }
-        #game-over h1 { font-size: 60px; color: red; margin-bottom: 10px; text-shadow: 2px 2px 0 #000; }
-        #restart-btn {
-            background: #fff; color: #000; padding: 15px 40px; font-size: 24px;
-            border: none; cursor: pointer; text-transform: uppercase; font-weight: bold;
-        }
-        #restart-btn:hover { background: #ccc; }
+      #game-over {
+        position: absolute;
+        top: 0; left: 0;
+        width: 100%; height: 100%;
+        background: rgba(50, 0, 0, 0.92);
+        color: white;
+        display: none;
+        justify-content: center;
+        align-items: center;
+        flex-direction: column;
+        z-index: 200;
+        pointer-events: auto;
+      }
+      #game-over h1 {
+        font-size: 64px;
+        color: #ff2222;
+        margin-bottom: 10px;
+        text-shadow: 0 0 20px #f00, 2px 2px 0 #000;
+        animation: pulse 1s infinite;
+      }
+      @keyframes pulse {
+        0%, 100% { opacity: 1; }
+        50% { opacity: 0.7; }
+      }
+      #restart-btn {
+        background: #fff;
+        color: #000;
+        padding: 15px 40px;
+        font-size: 22px;
+        border: none;
+        cursor: pointer;
+        text-transform: uppercase;
+        font-weight: bold;
+        border-radius: 4px;
+        margin-top: 10px;
+        transition: background 0.2s, transform 0.1s;
+      }
+      #restart-btn:hover { background: #ddd; transform: scale(1.05); }
+
+      #sniper-scope {
+        position: absolute;
+        top: 0; left: 0;
+        width: 100%; height: 100%;
+        display: none;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+        z-index: 90;
+      }
+      #sniper-scope-canvas {
+        position: absolute;
+        top: 0; left: 0;
+        width: 100%; height: 100%;
+      }
+      .scope-mask {
+        position: absolute;
+        top: 0;
+        width: calc(50% - min(45vh, 45vw));
+        height: 100%;
+        background: #000;
+      }
+      .scope-mask.left { left: 0; }
+      .scope-mask.right { right: 0; }
+      .scope-mask.top-bottom-fix {
+        width: 100%; height: calc(50% - min(45vh, 45vw));
+        position: absolute;
+        left: 0;
+        background: #000;
+      }
+      .scope-mask.top-bottom-fix.top { top: 0; }
+      .scope-mask.top-bottom-fix.bottom { bottom: 0; }
+
+      #scope-svg {
+        position: absolute;
+        width: min(90vh, 90vw);
+        height: min(90vh, 90vw);
+        pointer-events: none;
+      }
     </style>
-</head>
-<body>
-
+  </head>
+  <body>
     <div id="damage-overlay"></div>
 
+    <div id="sniper-scope">
+      <div class="scope-mask left"></div>
+      <div class="scope-mask right"></div>
+      <div class="scope-mask top-bottom-fix top"></div>
+      <div class="scope-mask top-bottom-fix bottom"></div>
+      <svg id="scope-svg" viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="100" cy="100" r="98" fill="none" stroke="#1a2a1a" stroke-width="4"/>
+        <circle cx="100" cy="100" r="80" fill="none" stroke="#22aa22" stroke-width="1" stroke-dasharray="4 3" opacity="0.6"/>
+        <circle cx="100" cy="100" r="60" fill="none" stroke="#22aa22" stroke-width="0.7" opacity="0.4"/>
+        <circle cx="100" cy="100" r="40" fill="none" stroke="#22aa22" stroke-width="0.7" opacity="0.4"/>
+        <circle cx="100" cy="100" r="20" fill="none" stroke="#22aa22" stroke-width="0.7" opacity="0.4"/>
+        <line x1="2" y1="100" x2="85" y2="100" stroke="#22aa22" stroke-width="1.2" opacity="0.9"/>
+        <line x1="115" y1="100" x2="198" y2="100" stroke="#22aa22" stroke-width="1.2" opacity="0.9"/>
+        <line x1="100" y1="2" x2="100" y2="85" stroke="#22aa22" stroke-width="1.2" opacity="0.9"/>
+        <line x1="100" y1="115" x2="100" y2="198" stroke="#22aa22" stroke-width="1.2" opacity="0.9"/>
+        <circle cx="100" cy="100" r="2.5" fill="#ff3333" opacity="0.95"/>
+        <circle cx="100" cy="100" r="1.2" fill="#ff6666"/>
+        <line x1="50" y1="100" x2="50" y2="107" stroke="#22aa22" stroke-width="0.8" opacity="0.7"/>
+        <line x1="70" y1="100" x2="70" y2="104" stroke="#22aa22" stroke-width="0.7" opacity="0.5"/>
+        <line x1="150" y1="100" x2="150" y2="107" stroke="#22aa22" stroke-width="0.8" opacity="0.7"/>
+        <line x1="130" y1="100" x2="130" y2="104" stroke="#22aa22" stroke-width="0.7" opacity="0.5"/>
+        <line x1="100" y1="50" x2="107" y2="50" stroke="#22aa22" stroke-width="0.8" opacity="0.7"/>
+        <line x1="100" y1="150" x2="107" y2="150" stroke="#22aa22" stroke-width="0.8" opacity="0.7"/>
+        <text x="155" y="103" fill="#22aa22" font-size="5" opacity="0.7" font-family="monospace">100m</text>
+        <text x="155" y="109" fill="#22aa22" font-size="4.5" opacity="0.5" font-family="monospace">200m</text>
+        <radialGradient id="vignette" cx="50%" cy="50%" r="50%">
+          <stop offset="60%" stop-color="transparent"/>
+          <stop offset="100%" stop-color="rgba(0,0,0,0.6)"/>
+        </radialGradient>
+        <circle cx="100" cy="100" r="98" fill="url(#vignette)"/>
+        <circle cx="100" cy="100" r="98" fill="rgba(0,30,0,0.12)"/>
+      </svg>
+    </div>
+
     <div id="shop-menu">
-        <h2>Магазин зброї</h2>
-        <div id="shop-items"></div>
-        <button id="close-shop-btn">ЗАКРИТИ (Esc)</button>
+      <h2>⚔ Магазин зброї ⚔</h2>
+      <div id="shop-items"></div>
+      <button id="close-shop-btn">ЗАКРИТИ (Esc)</button>
     </div>
 
     <div id="start-screen">
-        <h1 style="color:#0f0;">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
-        <div class="btn">ПОЧАТИ ГРУ</div>
+      <h1 style="color: #0f0">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
+      <div class="btn">ПОЧАТИ ГРУ</div>
     </div>
 
     <div id="game-over">
-        <h1>ВАС З'ЇЛИ!</h1>
-        <p style="font-size: 24px; margin-bottom: 30px;">Рахунок: <span id="final-score">0</span></p>
-        <button id="restart-btn">СПРОБУВАТИ ЗНОВУ</button>
+      <h1>ВАС З'ЇЛИ!</h1>
+      <p style="font-size: 24px; margin-bottom: 30px">
+        Рахунок: <span id="final-score">0</span>
+      </p>
+      <button id="restart-btn">СПРОБУВАТИ ЗНОВУ</button>
     </div>
 
     <div id="ui-layer">
-        <div id="info">
-            HP: <span id="hp" style="color:#f44">100</span> |
-            MONEY: <span id="money" style="color:#0f0">$0</span> |
-            SCORE: <span id="score" style="color:#fd0">0</span> |
-            WEAPON: <span id="weapon" style="color:#0ff">GLOCK</span>
-        </div>
-        <div class="controls-hint">
-            [1-5] Зброя | [Space] Стрибок | [C] Камера | [WASD] Рух | [Esc] Пауза
-        </div>
-        <div id="aim"></div>
+      <div id="info">
+        HP: <span id="hp" style="color: #f44">100</span> &nbsp;|&nbsp;
+        <span id="money" style="color: #0f0">0</span> &nbsp;|&nbsp;
+        <span id="score" style="color: #fd0">0</span> <span style="color:#aaa">pts</span> &nbsp;|&nbsp;
+        <span id="weapon" style="color: #0ff">GLOCK 17</span> &nbsp;|&nbsp;
+        ⏱ <span id="game-timer" style="color:#aaffaa">00:00</span>
+      </div>
+      <div class="controls-hint">
+        [1-6] Зброя &nbsp;|&nbsp; [Scroll] Зброя &nbsp;|&nbsp; [Space] Стрибок &nbsp;|&nbsp;
+        [C] Камера &nbsp;|&nbsp; [WASD] Рух &nbsp;|&nbsp; [F] Приціл снайперки &nbsp;|&nbsp;
+        [Esc] Пауза
+      </div>
+      <div id="aim"></div>
     </div>
 
+    <div id="hotbar"></div>
+
     <script type="importmap">
-        {
-            "imports": {
-                "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-            }
+      {
+        "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
         }
+      }
     </script>
 
     <script type="module" src="./js/main.js"></script>
-</body>
+  </body>
 </html>
