@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { createTerrain } from "./terrain.js";
 
 export const CONFIG = {
   speed: 15.0,
@@ -23,20 +24,25 @@ export const CONFIG = {
 
   shopPos: new THREE.Vector3(-80, 0, -80),
   shopRadius: 10.0,
+  shopHeight: 10,
+  medkitPrice: 250,
+  medkitHeal: 25,
   safeZoneRadius: 45.0,
 
   playerKnockbackResist: 2.0,
   zombieKnockbackFactor: 0.4,
   zombieMaxAirVelocityY: 8.0,
 
-  coinSpawnChance: 0.003,
+  coinSpawnChance: 0.0024,
   coinValue: 50,
 
-  difficultyRampMinutes: 15,
-  difficultyMin: 0.5,
+  difficultyRampMinutes: 22,
+  difficultyMin: 0.38,
 
   treeRespawnTime: 45,
   treeBaseHp: 60,
+  bushBaseHp: 36,
+  fireAuraDPS: 14,
 
   burnDuration: 4.0,
   burnDPS: 1.5,
@@ -47,6 +53,12 @@ export const CONFIG = {
   thornyBushDPS: 1.0,
   thornyBushSlowFactor: 0.7,
 };
+
+export const terrain = createTerrain(CONFIG.playAreaHalf + 1, CONFIG.shopPos);
+
+function grip(rightYaw, leftYaw, reach) {
+  return { rightYaw, leftYaw, reach };
+}
 
 export const weapons = {
   1: {
@@ -62,10 +74,7 @@ export const weapons = {
     magSize: 12,
     ammoPrice: 0,
     reloadTime: 1.5,
-    pose: {
-      rRot: new THREE.Euler(1.5, 0.1, 0),
-      lRot: new THREE.Euler(1.5, -0.5, 0),
-    },
+    pose: grip(0.45, 0.66, 1),
   },
   2: {
     name: "SHOTGUN",
@@ -80,10 +89,7 @@ export const weapons = {
     magSize: 6,
     ammoPrice: 110,
     reloadTime: 1.5,
-    pose: {
-      rRot: new THREE.Euler(1.5, -0.2, 0),
-      lRot: new THREE.Euler(1.5, -0.6, -0.3),
-    },
+    pose: grip(0.39, 0.55, 1.28),
   },
   3: {
     name: "MINIGUN",
@@ -98,10 +104,7 @@ export const weapons = {
     magSize: 100,
     ammoPrice: 200,
     reloadTime: 3.5,
-    pose: {
-      rRot: new THREE.Euler(1.5, 0, 0),
-      lRot: new THREE.Euler(1.3, -0.5, 0),
-    },
+    pose: grip(0.38, 0.58, 1.32),
   },
   4: {
     name: "AK-47",
@@ -116,13 +119,12 @@ export const weapons = {
     magSize: 25,
     ammoPrice: 80,
     reloadTime: 2.0,
-    pose: {
-      rRot: new THREE.Euler(1.5, -0.3, 0),
-      lRot: new THREE.Euler(1.5, -0.8, -0.2),
-    },
+    pose: grip(0.4, 0.56, 1.23),
   },
   5: {
     name: "SNIPER",
+    hint: "75 шкоди зблизька, 150 на 40 м, 225 від 75 м.",
+    distanceScaled: true,
     price: 2500,
     color: 0x00ccff,
     delay: 1200,
@@ -135,10 +137,7 @@ export const weapons = {
     magSize: 5,
     ammoPrice: 150,
     reloadTime: 2.5,
-    pose: {
-      rRot: new THREE.Euler(1.5, -0.3, 0),
-      lRot: new THREE.Euler(1.5, -0.8, -0.2),
-    },
+    pose: grip(0.41, 0.53, 1.35),
   },
   6: {
     name: "BAZOOKA",
@@ -154,38 +153,45 @@ export const weapons = {
     magSize: 1,
     ammoPrice: 300,
     reloadTime: 2.0,
-    pose: {
-      rRot: new THREE.Euler(1.57, 0, 0),
-      lRot: new THREE.Euler(1.2, -0.5, 0),
-    },
+    pose: grip(0.35, 0.62, 1.21),
+  },
+  7: {
+    name: "ACID CANNON", shortName: "ACID",
+    hint: "Пряме влучання й отрута. Роз’їдає залізо та алюміній.",
+    type: "acid", color: 0xb4ff35, price: 1800,
+    damage: 45, speed: 47, spread: 0, count: 1, delay: 700,
+    magSize: 8, ammoPrice: 120, reloadTime: 2.1,
+    pose: grip(0.395, 0.54, 1.28),
+  },
+  8: {
+    name: "WATER CANNON", shortName: "WATER",
+    hint: "Сильний поштовх. Гасить вогняних і сповільнює залізних.",
+    type: "water", color: 0x52dbff, price: 750,
+    damage: 12, speed: 72, spread: 0, count: 1, delay: 140,
+    magSize: 30, ammoPrice: 35, reloadTime: 1.3,
+    pose: grip(0.395, 0.54, 1.28),
+  },
+  9: {
+    name: "FLAMETHROWER", shortName: "FLAME",
+    hint: "Тримай ЛКМ. Струмінь сягає 16 м. Ефективний проти льоду й дерева.",
+    type: "flame", color: 0xff8533, price: 2300,
+    damage: 95, range: 16, fuelPerSecond: 20, delay: 0,
+    magSize: 100, ammoPrice: 140, reloadTime: 2.5,
+    pose: grip(0.395, 0.54, 1.28),
   },
 };
 
-export const WEAPON_COUNT = 6;
+export const WEAPON_COUNT = Object.keys(weapons).length;
+export const ammoAmounts = { 2: 7, 3: 500, 4: 100, 5: 15, 6: 5, 7: 24, 8: 120, 9: 200 };
 
 export const tpsOffsets = {
-  1: {
-    pos: new THREE.Vector3(-0.05, -0.65, -0.15),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.2, Math.PI),
-  },
-  2: {
-    pos: new THREE.Vector3(-0.09, -1.05, -0.15),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.2, Math.PI),
-  },
-  3: {
-    pos: new THREE.Vector3(0, -0.5, 0.1),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.2, Math.PI),
-  },
-  4: {
-    pos: new THREE.Vector3(-0.05, -0.7, -0.15),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.2, Math.PI),
-  },
-  5: {
-    pos: new THREE.Vector3(-0.05, -1.0, -0.15),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.2, Math.PI),
-  },
-  6: {
-    pos: new THREE.Vector3(0, -0.65, -0.25),
-    rot: new THREE.Euler(Math.PI / 2, Math.PI - 0.1, Math.PI),
-  },
+  1: new THREE.Vector3(0, -0.79, -0.095),
+  2: new THREE.Vector3(0.02, -0.94, -0.13),
+  3: new THREE.Vector3(0, -0.82, -0.14),
+  4: new THREE.Vector3(0, -0.85, -0.13),
+  5: new THREE.Vector3(0.04, -0.94, -0.14),
+  6: new THREE.Vector3(0, -0.83, -0.19),
+  7: new THREE.Vector3(0, -0.845, -0.14),
+  8: new THREE.Vector3(0, -0.845, -0.14),
+  9: new THREE.Vector3(0, -0.845, -0.14),
 };

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { CONFIG } from "./config.js";
+import { CONFIG, terrain } from "./config.js";
 
 function mergeBufferGeometries(geos, colorHexes = null) {
   const normalized = [];
@@ -438,6 +438,54 @@ export function createWeaponMesh(idx) {
     addPart(group, new THREE.BoxGeometry(0.11, 0.04, 0.24), rubberMat, 0, -0.098, 0.48);
 
     muzzle.position.set(0, 0, -0.92);
+  } else if (idx >= 7 && idx <= 9) {
+    const acid = idx === 7, flame = idx === 9;
+    const paint = new THREE.MeshLambertMaterial({
+      color: acid ? 0x608b1b : flame ? 0xb83215 : 0x0873bc,
+    });
+    const glow = new THREE.MeshBasicMaterial({
+      color: acid ? 0xc2ff35 : flame ? 0xff962e : 0x69edff,
+    });
+    const tube = (mat, radius, length, z, x = 0, y = 0) =>
+      addPart(group, new THREE.CylinderGeometry(radius, radius, length, 12), mat, x, y, z, -Math.PI / 2);
+    addPart(group, new THREE.BoxGeometry(0.15, 0.15, 0.43), metalMat, 0, 0, -0.02);
+    addPart(group, new THREE.BoxGeometry(0.07, 0.18, 0.08), rubberMat, 0, -0.14, 0.08, 0.24);
+    addPart(group, new THREE.BoxGeometry(0.085, 0.14, 0.09), blackMat, 0, -0.1, -0.28, -0.1);
+    tube(metalLightMat, 0.05, 0.48, -0.45);
+    for (const side of [-1, 1]) {
+      addPart(group, new THREE.BoxGeometry(0.03, 0.12, 0.34), paint, side * 0.076, 0, -0.02);
+      for (let i = 0; i < 4; i++) {
+        addPart(group, new THREE.BoxGeometry(0.01, 0.05, 0.018), glow, side * 0.092, 0, -0.13 + i * 0.04, 0.28);
+      }
+    }
+    if (flame) {
+      for (const side of [-1, 1]) {
+        tube(paint, 0.07, 0.34, -0.02, side * 0.082, 0.09);
+        for (const z of [-0.18, 0.14]) tube(metalLightMat, 0.075, 0.035, z, side * 0.082, 0.09);
+        tube(brassMat, 0.014, 0.47, -0.405, side * 0.055, 0.04);
+      }
+      tube(blackMat, 0.084, 0.19, -0.64);
+      for (let i = 0; i < 5; i++) tube(i === 4 ? glow : brassMat, 0.089, 0.013, -0.56 - 0.04 * i);
+      tube(brassMat, 0.016, 0.14, -0.7, 0, -0.083);
+      addPart(group, new THREE.ConeGeometry(0.02, 0.075, 6), glow, 0, -0.06, -0.77, -0.55);
+    } else {
+      const r = acid ? 0.086 : 0.071;
+      tube(glow, r, 0.32, -0.04, 0, 0.105);
+      for (const z of [-0.21, 0.13]) tube(paint, r + 0.012, 0.065, z, 0, 0.105);
+      for (const z of [-0.13, 0.05]) tube(metalLightMat, r + 0.005, 0.02, z, 0, 0.105);
+      tube(blackMat, 0.039, 0.02, 0.17, 0, 0.105);
+      tube(glow, 0.027, 0.021, 0.172, 0, 0.105);
+      tube(paint, 0.075, 0.21, -0.34);
+      if (acid) {
+        for (let i = 0; i < 4; i++) tube(i % 2 ? hazardMat : blackMat, 0.08, 0.03, -0.31 - i * 0.03);
+        addPart(group, new THREE.CylinderGeometry(0.105, 0.055, 0.18, 12), paint, 0, 0, -0.615, -Math.PI / 2);
+      } else {
+        for (let i = 0; i < 5; i++) tube(i % 2 ? glow : chromeMat, 0.06, 0.023, -0.48 - 0.04 * i);
+      }
+      tube(glow, acid ? 0.108 : 0.065, 0.025, -0.7);
+      tube(boreMat, acid ? 0.085 : 0.044, 0.02, -0.71);
+    }
+    muzzle.position.set(0, 0, -0.75);
   }
 
   group.add(muzzle);
@@ -493,6 +541,51 @@ export function createFPSHands() {
 
   optimizeStaticGroup(group, { useLambert: true });
   return group;
+}
+
+export function createZombieLabel(name) {
+  const canvas = document.createElement("canvas");
+  const ctx = canvas.getContext("2d");
+  ctx.font = "bold 30px Arial";
+  canvas.width = Math.max(298, Math.ceil(ctx.measureText(name).width) + 48);
+  canvas.height = 88;
+  ctx.fillStyle = "rgba(9,15,20,0.88)";
+  ctx.beginPath();
+  ctx.roundRect(0, 0, canvas.width, 86, 13);
+  ctx.fill();
+  ctx.font = "bold 30px Arial";
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(name, canvas.width / 2, 34);
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.generateMipmaps = false;
+  map.minFilter = THREE.LinearFilter;
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthWrite: false, fog: false }));
+  sprite.center.set(0.5, 0);
+  sprite.userData.aspect = canvas.width / canvas.height;
+  return sprite;
+}
+
+export function updateZombieLabel(sprite, hp, maxHp) {
+  const map = sprite.material.map;
+  const ctx = map.image.getContext("2d");
+  const value = Math.ceil(hp);
+  if (sprite.userData.hp === value) return;
+  sprite.userData.hp = value;
+  const pct = THREE.MathUtils.clamp(hp / maxHp, 0, 1);
+  const width = map.image.width;
+  const barWidth = width - 128;
+  ctx.fillStyle = "#111c24";
+  ctx.fillRect(10, 42, width - 20, 37);
+  ctx.fillStyle = "#39434a";
+  ctx.fillRect(18, 52, barWidth, 17);
+  ctx.fillStyle = pct > 0.5 ? "#63e56c" : pct > 0.2 ? "#ffc849" : "#ff584d";
+  ctx.fillRect(18, 52, barWidth * pct, 17);
+  ctx.font = "bold 26px Arial";
+  ctx.fillStyle = "#fff";
+  ctx.fillText(value + " HP", width - 55, 70);
+  map.needsUpdate = true;
 }
 
 export function createHealthSprite(hpValue) {
@@ -701,13 +794,25 @@ function getZombieGeoCache(type, opts) {
       addBox("lArm", "bone", 0.04, 0.1, 0.04, c * 0.06, -0.71, 0.06, 0.3);
       addBox("rArm", "bone", 0.04, 0.1, 0.04, c * 0.06, -0.71, 0.06, 0.3);
     }
-    addBox("rArm", "bone", 0.2, 0.06, 0.1, 0, -0.69, 0.04);
+    addBox("rArm", "bone", 0.205, 0.06, 0.1, 0, -0.69, 0.04);
+    const mark = new THREE.Shape();
+    mark.moveTo(-0.04, 0.045);
+    mark.lineTo(0.04, 0.045);
+    mark.lineTo(0.04, 0.028);
+    mark.lineTo(-0.013, -0.026);
+    mark.lineTo(0.04, -0.026);
+    mark.lineTo(0.04, -0.045);
+    mark.lineTo(-0.04, -0.045);
+    mark.lineTo(-0.04, -0.028);
+    mark.lineTo(0.013, 0.026);
+    mark.lineTo(-0.04, 0.026);
+    mark.closePath();
     for (const [armKey, xSign] of [["lArm", -1], ["rArm", 1]]) {
       addBox(armKey, "patchRed", 0.22, 0.18, 0.24, 0, -0.26, 0);
-      addBox(armKey, "patchWhite", 0.014, 0.125, 0.125, xSign * 0.112, -0.26, 0);
-      addBox(armKey, "patchInk", 0.016, 0.02, 0.08, xSign * 0.116, -0.225, 0);
-      addBox(armKey, "patchInk", 0.016, 0.02, 0.08, xSign * 0.116, -0.295, 0);
-      addBox(armKey, "patchInk", 0.016, 0.02, 0.09, xSign * 0.116, -0.26, 0, 0.72 * xSign, 0, 0);
+      addBox(armKey, "patchWhite", 0.012, 0.13, 0.13, xSign * 0.114, -0.26, 0);
+      const ink = new THREE.ShapeGeometry(mark);
+      ink.rotateY(xSign * Math.PI / 2).rotateX(Math.PI / 2).translate(xSign * 0.124, -0.26, 0);
+      pushGeo(armKey, "patchInk", ink);
     }
   }
 
@@ -761,6 +866,42 @@ function getZombieGeoCache(type, opts) {
     addCone("body", "iceDeep", 0.07, 0.28, 5, -0.12, 2.1, 0.04, 0.1, 0, 0.3);
     addCone("rArm", "iceCrystal", 0.08, 0.34, 5, 0.12, -0.45, 0, 0, 0, -Math.PI / 3);
     addCone("lLeg", "iceDeep", 0.08, 0.28, 5, -0.12, -0.45, 0, 0, 0, Math.PI / 3);
+  } else if (key === "wood") {
+    for (let i = -2; i <= 2; i++) {
+      addBox("body", i % 2 ? "skin" : "worn", 0.112, 0.68, 0.08, i * 0.126, 1.24, 0.2, 0, 0, i * 0.026);
+    }
+    for (const s of [-1, 1]) {
+      addCyl("body", "skin", 0.045, 0.083, 0.5, 6, s * 0.21, 2.12, 0, 0, 0, -s * 0.56);
+      addDodeca("body", "moss", 0.2, s * 0.39, 1.58, -0.05);
+      addDodeca("body", "clothes", 0.13, s * 0.37, 2.3, 0);
+      addDodeca("body", "moss", 0.1, s * 0.23, 2.32, 0.04);
+    }
+    addCyl("body", "bone", 0.12, 0.12, 0.06, 8, 0, 1.28, 0.26, Math.PI / 2);
+    addCyl("body", "skin", 0.07, 0.07, 0.07, 8, 0, 1.28, 0.26, Math.PI / 2);
+  } else if (key === "wind") {
+    for (let i = 0; i < 3; i++) {
+      const ring = new THREE.TorusGeometry(0.4 + i * 0.09, 0.022, 4, 18, Math.PI * 1.65);
+      pushGeo("body", i === 1 ? "bone" : "skin",
+        transformedGeo(ring, 0, 0.45 + i * 0.37, 0, Math.PI / 2, i * 1.5, 0.27));
+      ring.dispose();
+      addCone("body", "bone", 0.095, 0.6, 5, (i - 1) * 0.13, 2.08, -0.18, -1.1);
+    }
+  } else if (["iron", "aluminium", "tungsten"].includes(key)) {
+    const heavy = key === "tungsten", light = key === "aluminium";
+    addBox("body", "clothes", 0.49, heavy ? 0.22 : 0.12, 0.46, 0, heavy ? 2.04 : 2, 0);
+    addBox("body", "bone", 0.5, 0.036, 0.47, 0, 1.948, 0);
+    for (let i = 0; i < 3; i++) {
+      addBox("body", "skin", 0.62 - i * 0.04, 0.18, 0.42, 0, 1.46 - i * 0.2, 0);
+      addBox("body", "blood", 0.24, 0.035, 0.024, 0, 1.46 - i * 0.2, 0.213);
+    }
+    for (const s of [-1, 1]) {
+      addBox("body", "clothes", heavy ? 0.44 : 0.32, light ? 0.14 : 0.28, 0.43, s * 0.44, 1.55, -0.03, 0, 0, -s * 0.18);
+      addBox("body", "bone", 0.25, 0.04, 0.44, s * 0.44, 1.55, -0.03, 0, 0, -s * 0.18);
+      if (heavy) addBox("body", "skin", 0.22, 0.34, 0.36, s * 0.49, 1.72, -0.14);
+      if (light) addCone("body", "skin", 0.106, 0.48, 4, s * 0.44, 1.62, -0.19, -1.1);
+      for (const y of [1.06, 1.46]) addCyl("body", "bone", 0.03, 0.03, 0.04, 6, s * 0.22, y, 0.21, Math.PI / 2);
+      addBox(s < 0 ? "lArm" : "rArm", "clothes", 0.25, 0.23, 0.25, 0, -0.55, 0);
+    }
   }
 
   const isSanya = key === "sanya";
@@ -1011,6 +1152,19 @@ export function createSanyaZombieModel() {
   );
 }
 
+const variantColors = {
+  iron:      [0x83919a, 0x444951, 0x332f29, 0xff8c25, 0xffbe52],
+  aluminium: [0xe0ebf1, 0x86a6bb, 0x537890, 0x14f4ff, 0xffffff],
+  tungsten:  [0x504c69, 0x282537, 0x171321, 0xf04dff, 0xb8a4db],
+  wood:      [0x985924, 0x76ae38, 0x583018, 0xafff43, 0xf6c576],
+  wind:      [0x9eede6, 0x44918c, 0x28607f, 0x8affff, 0xf2ffff],
+};
+
+export function createVariantModel(type) {
+  const [skin, clothes, clothesWorn, eye, bone] = variantColors[type];
+  return buildZombie({ skin, clothes, clothesWorn, blood: eye, bone, eye, eyeEmissive: eye }, type);
+}
+
 export function createPlayerModel() {
   const matSkin = new THREE.MeshStandardMaterial({ color: 0xd4956a, roughness: 0.75 });
   const matClothes = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.8 });
@@ -1128,6 +1282,43 @@ export function createPlayerModel() {
     mesh: group,
     parts: { lLeg, rLeg, lArm: lArmGroup, rArm: rArmGroup },
   };
+}
+
+export function createGround() {
+  const { size, heights } = terrain;
+  const geo = new THREE.PlaneGeometry(size, size, size, size).rotateX(-Math.PI / 2);
+  const colors = new THREE.BufferAttribute(new Float32Array(heights.length * 3), 3);
+  const low = new THREE.Color(0x467946), high = new THREE.Color(0xacc765);
+  const tint = new THREE.Color();
+  const pos = geo.attributes.position;
+  for (let i = 0; i < heights.length; i++) {
+    pos.setY(i, heights[i]);
+    const patch = Math.sin(pos.getX(i) * 0.46) * Math.cos(pos.getZ(i) * 0.32);
+    tint.lerpColors(low, high, THREE.MathUtils.clamp(0.42 + heights[i] * 0.09 + patch * 0.11, 0, 1));
+    colors.setXYZ(i, tint.r, tint.g, tint.b);
+  }
+  geo.setAttribute("color", colors);
+  geo.computeVertexNormals();
+
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#ddd";
+  ctx.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 18000; i++) {
+    const x = Math.random() * 256, y = Math.random() * 256;
+    ctx.strokeStyle = i % 2 ? "#ffffff99" : "#36402855";
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.random() * 4 - 2, y + Math.random() * 4);
+    ctx.stroke();
+  }
+  const grass = new THREE.CanvasTexture(canvas);
+  grass.colorSpace = THREE.SRGBColorSpace;
+  grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
+  grass.repeat.set(60, 60);
+  grass.anisotropy = 4;
+  return new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ map: grass, vertexColors: true }));
 }
 
 export function createBarrier() {
@@ -1269,6 +1460,7 @@ function addChunkedInstanced(
         const im = new THREE.InstancedMesh(geo, material, items.length);
         for (let i = 0; i < items.length; i++) {
           im.setMatrixAt(i, items[i].matrix);
+          items[i].instances?.push({ mesh: im, index: i });
           if (useColor && items[i].color) im.setColorAt(i, items[i].color);
         }
         im.instanceMatrix.needsUpdate = true;
@@ -1344,7 +1536,7 @@ export function createVegetation(scene, areaSize) {
     if (isInShopArea(x, z) || isNearBarrier(x, z)) continue;
 
     const scale = 0.78 + Math.random() * 0.65;
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, terrain.heightAt(x, z), z);
     dummy.rotation.set(
       (Math.random() - 0.5) * 0.12,
       Math.random() * Math.PI * 2,
@@ -1420,7 +1612,7 @@ export function createVegetation(scene, areaSize) {
     if (isInShopArea(x, z) || isNearBarrier(x, z)) continue;
 
     const scale = 0.85 + Math.random() * 0.45;
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, terrain.heightAt(x, z), z);
     dummy.rotation.set(0, Math.random() * Math.PI * 2, 0);
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
@@ -1608,7 +1800,7 @@ export function createVegetation(scene, areaSize) {
 
     if (validPosition) {
       const treeObj = new THREE.Group();
-      treeObj.position.set(x, 0, z);
+      treeObj.position.set(x, terrain.heightAt(x, z), z);
       treeObj.rotation.set(0, Math.random() * Math.PI * 2, 0);
       treeObj.scale.set(scale, scale, scale);
       treeObj.updateMatrix();
@@ -1623,6 +1815,8 @@ export function createVegetation(scene, areaSize) {
       const treeData = {
         x,
         z,
+        y: treeObj.position.y,
+        height: (isOak ? 3.5 : 6.2) * scale,
         radius: trunkRadius,
         type: isOak ? "oak" : "pine",
         hp: treeHp,
@@ -1826,22 +2020,21 @@ export function createBushes(scene, areaSize, treeColliders = []) {
 
     const isThorny = Math.random() < thornyChance;
     const rotY = Math.random() * Math.PI * 2;
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, terrain.heightAt(x, z), z);
     dummy.rotation.set(0, rotY, 0);
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
 
-    const entry = { x, z, matrix: dummy.matrix.clone() };
+    const hp = CONFIG.bushBaseHp * scale;
+    const entry = {
+      x, z, y: dummy.position.y, matrix: dummy.matrix.clone(), instances: [],
+      type: "bush", radius, height: 1.8 * scale, isThorny,
+      hp, maxHp: hp, alive: true, respawnTimer: 0,
+    };
     if (isThorny) thornyEntries.push(entry);
     else normalEntries.push(entry);
 
-    bushList.push({
-      x,
-      z,
-      radius,
-      height: 1.55 * scale,
-      isThorny,
-    });
+    bushList.push(entry);
   }
 
   const bushChunks = [];
@@ -1899,16 +2092,18 @@ export function updateWorldVisibility(playerPos, treeColliders, chunks) {
   }
 }
 
-export function hideTree(tree) {
-  if (tree && tree.meshGroup) {
-    tree.meshGroup.visible = false;
-  }
-}
+const hiddenPlant = new THREE.Matrix4().makeScale(0, 0, 0);
 
-export function showTree(tree) {
-  if (tree && tree.meshGroup) {
-    tree.meshGroup.visible = true;
-    updateHealthSprite(tree.hpSprite, tree.hp, tree.maxHp);
+export function setPlantAlive(plant, alive) {
+  plant.alive = alive;
+  if (plant.meshGroup) {
+    plant.meshGroup.visible = alive;
+    plant.hpSprite.visible = false;
+  } else {
+    for (const { mesh, index } of plant.instances) {
+      mesh.setMatrixAt(index, alive ? plant.matrix : hiddenPlant);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 }
 
@@ -2374,7 +2569,7 @@ export function createShop(radius) {
   const barrierGeo = new THREE.CylinderGeometry(
     radius,
     radius,
-    10,
+    CONFIG.shopHeight,
     32,
     1,
     true,
@@ -2388,7 +2583,7 @@ export function createShop(radius) {
     blending: THREE.AdditiveBlending,
   });
   const barrierMesh = new THREE.Mesh(barrierGeo, barrierMat);
-  barrierMesh.position.y = 5;
+  barrierMesh.position.y = CONFIG.shopHeight / 2;
   group.add(barrierMesh);
 
   const ringGeo = new THREE.RingGeometry(radius - 0.3, radius, 32);
@@ -2541,6 +2736,15 @@ function getProjectileAssets(weaponId) {
     push(new THREE.ConeGeometry(0.04, 0.24, 7), 0x44e0ff, 0, 0, 0.32, Math.PI / 2);
     push(new THREE.CylinderGeometry(0.04, 0.04, 0.24, 7), 0x262d38, 0, 0, 0.08, Math.PI / 2);
     push(new THREE.CylinderGeometry(0.036, 0.016, 0.42, 7), 0x00ccff, 0, 0, -0.25, Math.PI / 2);
+  } else if (weaponId === 7 || weaponId === 8) {
+    const acid = weaponId === 7;
+    const color = acid ? 0x93ee13 : 0x29baff;
+    push(new THREE.IcosahedronGeometry(acid ? 0.17 : 0.13, 1), color);
+    push(new THREE.IcosahedronGeometry(0.059, 0), acid ? 0xf2ff8c : 0xeaffff, -0.055, 0.082, 0.067);
+    push(new THREE.ConeGeometry(0.125, 0.57, 7), color, 0, 0, -0.27, -Math.PI / 2);
+    for (let i = 0; i < 4; i++) {
+      push(new THREE.OctahedronGeometry(0.035), color, 0.1 * Math.cos(i * 2), 0.1 * Math.sin(i * 2), -0.16 - 0.1 * i);
+    }
   } else {
     push(new THREE.ConeGeometry(0.11, 0.28, 10), 0xcc2222, 0, 0, 0.4, Math.PI / 2);
     push(new THREE.CylinderGeometry(0.112, 0.112, 0.05, 10), 0xffcc11, 0, 0, 0.24, Math.PI / 2);

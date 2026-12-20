@@ -4,7 +4,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="description" content="Губік Зомбі Стріляти 3D — браузерна 3D гра про виживання проти зомбі" />
-  <title>Губік Зомбі Стріляти 3D</title>
+  <title>Губік Зомбі Стріляти 3D · v2.2.0</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23091918' rx='6'/%3E%3Cg stroke='%23b4ff35' stroke-width='3' fill='none'%3E%3Ccircle cx='16' cy='16' r='10'/%3E%3Cpath d='M16 2v9m0 10v9M2 16h9m10 0h9'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
   <style>
     #shop-menu {
@@ -21,7 +22,7 @@
       gap: 6px;
       color: white;
       z-index: 150;
-      width: 480px;
+      width: min(96vw, 548px);
       text-align: center;
       border-radius: 4px;
       max-height: 85vh;
@@ -88,7 +89,7 @@
       cursor: default;
     }
 
-    .shop-btn.ammo-btn {
+    .shop-btn.ammo-btn:not(:disabled) {
       background: #996600;
     }
 
@@ -222,7 +223,7 @@
   </style>
 </head>
 
-<body>
+<body class="in-menu">
   <div id="damage-overlay"></div>
   <div id="burn-overlay"></div>
   <div id="slow-overlay"></div>
@@ -264,29 +265,39 @@
 
   <div id="shop-menu">
     <h2>⚔ Магазин ⚔</h2>
+    <div class="shop-item medkit">
+      <span class="shop-item-name">✚ Аптечка <small>Миттєво відновлює 25 HP, максимум 100 HP.</small></span>
+      <button class="shop-btn" id="buy-medkit" disabled>$250</button>
+    </div>
     <div id="shop-items"></div>
     <button id="close-shop-btn">ЗАКРИТИ (Esc)</button>
   </div>
 
   <div id="start-screen">
     <h1 style="color:#0f0">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
-    <div id="version-badge">v2.1.1</div>
+    <div id="version-badge">v2.2.0</div>
 
     <div id="changelog">
-      <div class="cl-title">🆕 ЩО НОВОГО У v2.1.1</div>
+      <div class="cl-title">ЩО НОВОГО У v2.2.0</div>
       <ul>
-        <li>🎨 <b>Покращення моделей</b> — оновлено зброю, персонажів, зомбі, рослинність і монети</li>
-        <li>🏪 <b>Об'ємна 3D-вивіска «SHOP»</b> на магазині</li>
-        <li>🌿 <b>Великі прохідні кущі</b> — звичайні та небезпечні колючі (завдають 1 шкоди/сек і сповільнюють на 30%)</li>
-        <li>🚀 <b>Деталізовані моделі снарядів</b> для кожної зброї та об'ємний вибух базуки</li>
-        <li>💰 <b>+10% до нагороди грошима</b> за вбивство зомбі</li>
-        <li>⚡ <b>Оптимізація продуктивності</b> та стабільніший FPS без погіршення графіки</li>
-        <li>📊 <b>Точний індикатор FPS</b> у правому верхньому куті екрана</li>
-        <li>🐛 <b>Виправлення багів</b> (баланс шкоди, візуальні артефакти та колізії)</li>
+        <li><b class="acid">7 · ACID CANNON</b> отруює групу й залишає калюжу.</li>
+        <li><b class="water">8 · WATER CANNON</b> відкидає ворогів і сповільнює залізних.</li>
+        <li><b class="flame">9 · FLAMETHROWER</b> тримай ЛКМ для безперервного струменя.</li>
+        <li><b>Влучання в голову</b> додає 25% шкоди. SNIPER б’є сильніше здалеку. Над ворогами зблизька видно ім’я, мутації та HP.</li>
+        <li><b>Металеві зомбі</b> з’являються через 4–6 хвилин. Проти алюмінію та заліза бери ACID CANNON, проти вольфраму — BAZOOKA.</li>
+        <li><b>Вітряні</b> ухиляються й пропускають снаряди наскрізь. Знищиш 10 дерев — <b>дерев’яні</b> вистежать тебе будь-де.</li>
+        <li><b>Магазин</b> захищає від пострілів. Аптечка дає 25 HP за $250.</li>
+        <li><b>C</b> перемикає три ракурси камери. <b>M</b> вмикає або вимикає звук.</li>
       </ul>
     </div>
 
-    <div class="btn" style="margin-top:18px">ПОЧАТИ ГРУ</div>
+    <div id="pause-settings">
+      <label for="game-volume">Гучність гри</label>
+      <output id="volume-value" for="game-volume"></output>
+      <input id="game-volume" type="range" min="0" max="100" step="1" />
+      <button type="button" id="mute-button"></button>
+    </div>
+    <button type="button" class="btn" style="margin-top:18px">ПОЧАТИ ГРУ</button>
   </div>
 
   <div id="game-over">
@@ -297,6 +308,7 @@
     <button id="restart-btn">СПРОБУВАТИ ЗНОВУ</button>
   </div>
 
+  <div id="headshot">Headshot!</div>
   <div id="ui-layer">
     <div id="info">
       HP: <span id="hp" style="color:#f44">100</span> &nbsp;|&nbsp;
@@ -304,6 +316,7 @@
       <span id="score" style="color:#fd0">0</span> <span style="color:#aaa">pts</span> &nbsp;|&nbsp;
       <span id="weapon" style="color:#0ff">GLOCK 17</span> &nbsp;|&nbsp;
       ⏱ <span id="game-timer" style="color:#aaffaa">00:00</span>
+      &nbsp;|&nbsp; <span id="trees">Дерева 0/10</span>
     </div>
 
     <div id="ammo-wrap">
@@ -317,9 +330,8 @@
     </div>
 
     <div class="controls-hint">
-      [1-6] Зброя &nbsp;|&nbsp; [Scroll] Зброя &nbsp;|&nbsp; [Space] Стрибок &nbsp;|&nbsp;
-      [C] Камера &nbsp;|&nbsp; [WASD] Рух &nbsp;|&nbsp; [R] Перезарядка &nbsp;|&nbsp;
-      [F] Приціл снайперки &nbsp;|&nbsp; [Esc] Пауза
+      [1–9 / Коліщатко] Зброя · [Space] Стрибок · <span id="camera-hint">[C] Ззаду</span> ·
+      [WASD] Рух · [R] Перезарядка · [F] Приціл · <span id="sound-hint">[M] Звук</span> · [Esc] Пауза
     </div>
     <div id="fps-counter">FPS: --</div>
     <div id="aim"></div>

@@ -1,9 +1,20 @@
 import * as THREE from "three";
 import { PointerLockControls } from "three/addons/controls/PointerLockControls.js";
-import { CONFIG, weapons, tpsOffsets, WEAPON_COUNT } from "./config.js";
+import { CONFIG, weapons, ammoAmounts, tpsOffsets, terrain, WEAPON_COUNT } from "./config.js";
 import * as Utils from "./utils.js";
+import { ACID, WOOD_THRESHOLD, chooseType, variants, zombieName, shotDamage, newEffects, damageZombie, directHit, impulseFactor, tickEffects } from "./combat.js";
+import { createEffects } from "./effects.js";
+import { shopHit, traceShot } from "./trace.js";
+import { GameAudio } from "./audio.js";
 
-let scene, camera, renderer, controls, loader;
+const audio = new GameAudio();
+const STEP_SPACING = 4.5;
+let stepDistance = STEP_SPACING / 2;
+let stepSide = 1;
+let flameActive = false;
+let headshotTimer = 0;
+
+let scene, camera, renderer, controls, effects;
 let lastTime = performance.now();
 
 let moveForward = false,
@@ -27,7 +38,9 @@ let clouds = [];
 let coins = [];
 let treeColliders = [];
 let bushColliders = [];
-let thornyBushes = [];
+let plants = [];
+let treesDestroyed = 0;
+let plantGrid = [];
 let barrier;
 let shopObject;
 
@@ -38,10 +51,16 @@ let hp = 100;
 let lastActionTime = 0;
 let regenAccumulator = 0;
 
-let gameStartTime = 0;
 let gameTimeSeconds = 0;
 
-let isThirdPerson = false;
+let viewMode = "first";
+let frontCamera, frontLight;
+const labelBounds = [];
+const _labelAnchor = new THREE.Vector3();
+const _audioRight = new THREE.Vector3();
+const _audioOffset = new THREE.Vector3();
+const _enemyShotDir = new THREE.Vector3();
+const _prevPlayerPos = new THREE.Vector3();
 let isShooting = false;
 let isGameOver = false;
 let inShopZone = false;
@@ -84,12 +103,11 @@ const GRID_HALF = 160;
 const GRID_CELL = 20;
 const GRID_DIM = 16;
 let treeGrid = [];
-let thornyGrid = [];
 
 let hotbarRenderer = null;
 let hotbarScene = null;
 let hotbarCamera = null;
-let hotbarCanvases = {};
+const weaponPreviews = {};
 
 let uiEls = {};
 const fpsTimestamps = [];
@@ -106,13 +124,12 @@ const _shopAABB = new THREE.Box3(
   new THREE.Vector3(CONFIG.shopPos.x - 3.8, 0.1, CONFIG.shopPos.z - 3.35),
   new THREE.Vector3(CONFIG.shopPos.x + 3.8, 7.5, CONFIG.shopPos.z + 3.35),
 );
-const _zBox = new THREE.Box3();
-const _bRay = new THREE.Ray();
-const _bTravel = new THREE.Vector3();
-const _bDir = new THREE.Vector3();
 const _bHit = new THREE.Vector3();
+const _aimDir = new THREE.Vector3();
+const _muzzlePos = new THREE.Vector3();
+const _shotDir = new THREE.Vector3();
+const _target = new THREE.Vector3();
 const _knockDir = new THREE.Vector3();
-const _fallbackDir = new THREE.Vector3(0, 0, -1);
 const _zDirToPlayer = new THREE.Vector3();
 const _zLookTarget = new THREE.Vector3();
 const _zPushDir = new THREE.Vector3();
@@ -127,8 +144,6 @@ const _camDirNorm = new THREE.Vector3();
 const _playerHead = new THREE.Vector3();
 const _camRay = new THREE.Ray();
 const _camHitPoint = new THREE.Vector3();
-const _armFwd = new THREE.Vector3();
-const _armEuler = new THREE.Euler(0, 0, 0, "YXZ");
 
 function buildSpatialGrid(items, getRadiusPad) {
   const grid = Array.from({ length: GRID_DIM * GRID_DIM }, () => []);
@@ -167,26 +182,79 @@ function hasNearbyTreeBlock(x, z, radiusPad) {
   return false;
 }
 
-function isPointInThornyBush(x, y, z) {
-  const list = getCellItems(thornyGrid, x, z);
-  for (let i = 0; i < list.length; i++) {
-    const b = list[i];
-    if (y >= b.height) continue;
-    const dx = x - b.x;
-    const dz = z - b.z;
-    if (dx * dx + dz * dz < b.radius * b.radius) return true;
+function bushAt(x, y, z) {
+  for (const b of getCellItems(plantGrid, x, z)) {
+    if (b.type !== "bush" || !b.alive || y >= b.y + b.height) continue;
+    if ((x - b.x) ** 2 + (z - b.z) ** 2 < b.radius ** 2) return b;
   }
-  return false;
+  return null;
 }
 
-function ensureZombieHpSprite(z) {
-  if (!z.userData.hpSprite) {
-    const spr = Utils.createHealthSprite(z.userData.hp);
-    spr.position.y += ((z.scale.y || 1) - 1) * 2;
-    z.add(spr);
-    z.userData.hpSprite = spr;
+function activeCamera() {
+  return viewMode === "front" ? frontCamera : camera;
+}
+
+function updateZombieLabel(z, dist) {
+  const data = z.userData;
+  if (dist > 22) {
+    if (data.hpSprite) data.hpSprite.visible = false;
+    return;
   }
-  Utils.updateHealthSprite(z.userData.hpSprite, z.userData.hp, z.userData.maxHp);
+  if (!data.hpSprite) {
+    const label = Utils.createZombieLabel(data.name);
+    label.position.y = 2.48;
+    z.add(label);
+    data.hpSprite = label;
+  }
+  const label = data.hpSprite;
+  label.visible = true;
+  Utils.updateZombieLabel(label, data.hp, data.maxHp);
+  const cam = activeCamera();
+  _labelAnchor.copy(z.position);
+  _labelAnchor.y += label.position.y * z.scale.y;
+  _labelAnchor.applyMatrix4(cam.matrixWorldInverse);
+  const depth = -_labelAnchor.z;
+  if (depth < cam.near) {
+    label.visible = false;
+    return;
+  }
+  const metresPerPixel = 2 * depth / (cam.projectionMatrix.elements[5] * window.innerHeight);
+  const px = THREE.MathUtils.clamp(39 - dist * 0.6, 31, 38);
+  const width = px * label.userData.aspect;
+  const x = window.innerWidth / 2 + _labelAnchor.x / metresPerPixel;
+  const y = window.innerHeight / 2 - _labelAnchor.y / metresPerPixel;
+  if (x < 0 || x > window.innerWidth || y < 0 || y > window.innerHeight + px) {
+    label.visible = false;
+    return;
+  }
+  const left = THREE.MathUtils.clamp(x - width / 2, 2, window.innerWidth - width - 2);
+  let bottom = y;
+  for (;;) {
+    const conflict = labelBounds.find(rect =>
+      left < rect.right + 3 && left + width + 3 > rect.left &&
+      bottom > rect.top - 3 && bottom - px < rect.bottom + 3);
+    if (!conflict) break;
+    bottom = conflict.top - 4;
+  }
+  labelBounds.push({ left, right: left + width, top: bottom - px, bottom });
+  label.center.set((x - left) / width, (bottom - y) / px);
+  const height = px * metresPerPixel / z.scale.y;
+  label.scale.set(height * label.userData.aspect, height, 1);
+}
+
+function worldSound(key, pos) {
+  _audioOffset.set(pos.x - playerPos.x, pos.y - playerPos.y, pos.z - playerPos.z);
+  const distance = _audioOffset.length();
+  const level = 1 / (1 + (distance / 15) ** 2);
+  _audioRight.set(1, 0, 0).applyQuaternion(activeCamera().quaternion);
+  audio.play(key, level, _audioOffset.dot(_audioRight) / Math.max(3, distance));
+}
+
+function hurtPlayer(amount) {
+  hp = Math.max(0, hp - amount);
+  audio.play("hurt");
+  lastActionTime = performance.now();
+  updateUI();
 }
 
 init();
@@ -214,21 +282,23 @@ function initHotbarRenderer() {
 
 function renderWeaponPreview(weaponId) {
   if (!hotbarRenderer) return null;
+  if (weaponPreviews[weaponId]) return weaponPreviews[weaponId];
   while (hotbarScene.children.length > 2)
     hotbarScene.remove(hotbarScene.children[2]);
 
   const mesh = Utils.createWeaponMesh(weaponId);
+  mesh.rotation.set(0.18, -1.2, -0.08);
   const box = new THREE.Box3().setFromObject(mesh);
   const center = box.getCenter(new THREE.Vector3());
   const size = box.getSize(new THREE.Vector3());
   const maxDim = Math.max(size.x, size.y, size.z);
-  mesh.position.sub(center);
-  mesh.scale.multiplyScalar(1.0 / maxDim);
-  mesh.rotation.set(0.3, -0.6, 0);
+  mesh.scale.setScalar(1.12 / maxDim);
+  mesh.position.copy(center).multiplyScalar(-mesh.scale.x);
   hotbarScene.add(mesh);
 
   hotbarRenderer.render(hotbarScene, hotbarCamera);
-  return hotbarRenderer.domElement.toDataURL();
+  weaponPreviews[weaponId] = hotbarRenderer.domElement.toDataURL();
+  return weaponPreviews[weaponId];
 }
 
 function buildHotbar() {
@@ -251,7 +321,7 @@ function buildHotbar() {
 
     const name = document.createElement("span");
     name.className = "hotbar-name";
-    name.textContent = weapons[i].name;
+    name.textContent = weapons[i].shortName ?? weapons[i].name;
     cell.appendChild(name);
 
     const ammoSpan = document.createElement("span");
@@ -269,19 +339,8 @@ function refreshHotbarIcons() {
   for (let i = 1; i <= WEAPON_COUNT; i++) {
     const iconEl = document.getElementById(`hotbar-icon-${i}`);
     if (!iconEl) continue;
-    if (ownedWeapons.includes(i)) {
-      const dataUrl = renderWeaponPreview(i);
-      if (dataUrl) {
-        iconEl.style.backgroundImage = `url(${dataUrl})`;
-        iconEl.style.backgroundSize = "contain";
-        iconEl.style.backgroundRepeat = "no-repeat";
-        iconEl.style.backgroundPosition = "center";
-      }
-      iconEl.style.opacity = "1";
-    } else {
-      iconEl.style.backgroundImage = "none";
-      iconEl.style.opacity = "0.3";
-    }
+    const dataUrl = renderWeaponPreview(i);
+    if (dataUrl) iconEl.style.backgroundImage = `url(${dataUrl})`;
   }
 }
 
@@ -296,6 +355,7 @@ function updateHotbarActive() {
 
 function init() {
   scene = new THREE.Scene();
+  effects = createEffects(scene);
   scene.background = new THREE.Color(0x87ceeb);
   scene.fog = new THREE.Fog(0x87ceeb, 20, 120);
 
@@ -339,6 +399,12 @@ function init() {
     0.1,
     1000,
   );
+  frontCamera = camera.clone();
+  frontLight = new THREE.DirectionalLight(0xe1f0ff, 1.55);
+  frontLight.target = playerContainer;
+  scene.add(frontLight);
+  frontCamera.fov = 57;
+  frontCamera.updateProjectionMatrix();
   renderer = new THREE.WebGLRenderer({
     antialias: true,
     stencil: false,
@@ -354,12 +420,15 @@ function init() {
     score: document.getElementById("score"),
     money: document.getElementById("money"),
     timer: document.getElementById("game-timer"),
+    trees: document.getElementById("trees"),
     fps: document.getElementById("fps-counter"),
     reloadWrap: document.getElementById("reload-wrap"),
     reloadBar: document.getElementById("reload-bar"),
     burnOverlay: document.getElementById("burn-overlay"),
     slowOverlay: document.getElementById("slow-overlay"),
     damageOverlay: document.getElementById("damage-overlay"),
+    headshot: document.getElementById("headshot"),
+    medkit: document.getElementById("buy-medkit"),
   };
 
   controls = new PointerLockControls(camera, document.body);
@@ -368,11 +437,51 @@ function init() {
   const restartBtn = document.getElementById("restart-btn");
   const shopMenu = document.getElementById("shop-menu");
   const closeShopBtn = document.getElementById("close-shop-btn");
+  const volumeSlider = document.getElementById("game-volume");
+  const volumeValue = document.getElementById("volume-value");
+  const muteButton = document.getElementById("mute-button");
+  const volumeKey = "hubik.gameVolume";
 
-  startScreen.addEventListener("click", () => {
+  function syncVolume() {
+    volumeSlider.value = audio.volume;
+    volumeValue.value = audio.volume + "%";
+    volumeSlider.setAttribute("aria-valuetext", volumeValue.value);
+    muteButton.textContent = audio.muted ? "[M] Увімкнути звук" : "[M] Вимкнути звук";
+    document.getElementById("sound-hint").textContent = audio.muted ? "[M] Без звуку" : "[M] Звук";
+  }
+
+  function saveVolume() {
+    syncVolume();
+    try {
+      localStorage.setItem(volumeKey, String(audio.volume));
+    } catch {}
+  }
+
+  function toggleSound() {
+    audio.unlock();
+    audio.toggle();
+    saveVolume();
+  }
+
+  try {
+    const saved = localStorage.getItem(volumeKey);
+    if (saved !== null) audio.setVolume(Number(saved));
+  } catch {}
+  syncVolume();
+  volumeSlider.addEventListener("input", () => {
+    audio.setVolume(volumeSlider.valueAsNumber);
+    saveVolume();
+  });
+  muteButton.addEventListener("click", toggleSound);
+
+  uiEls.medkit.addEventListener("click", buyMedkit);
+  startScreen.addEventListener("click", (event) => {
+    if (startScreen.classList.contains("paused") && !event.target.closest(".btn")) return;
+    audio.unlock();
     if (!isGameOver) controls.lock();
   });
   restartBtn.addEventListener("click", () => {
+    audio.unlock();
     resetGame();
     gameOverScreen.style.display = "none";
     controls.lock();
@@ -382,34 +491,52 @@ function init() {
   });
 
   controls.addEventListener("lock", () => {
+    document.body.classList.remove("in-menu");
     startScreen.style.display = "none";
     gameOverScreen.style.display = "none";
     shopMenu.style.display = "none";
     isShopOpen = false;
   });
   controls.addEventListener("unlock", () => {
-    if (isSniperAiming) return;
+    isShooting = false;
+    audio.stopLoops();
+    moveForward = moveBackward = moveLeft = moveRight = false;
+    if (isSniperAiming) toggleSniperScope();
     if (inShopZone && !isGameOver) {
       isShopOpen = true;
       shopMenu.style.display = "flex";
     } else if (hp > 0 && !isGameOver) {
+      startScreen.classList.add("paused");
       startScreen.style.display = "flex";
-      startScreen.querySelector("h1").innerText = "PAUSED";
+      document.body.classList.add("in-menu");
+      startScreen.querySelector("h1").innerText = "ПАУЗА";
+      startScreen.querySelector(".btn").innerText = "ПРОДОВЖИТИ";
     }
   });
 
   document.addEventListener("keydown", (e) => {
     if (isGameOver) return;
 
+    if (e.code === "KeyM" && !e.repeat) {
+      toggleSound();
+      return;
+    }
     if (isShopOpen && e.code === "Escape") {
       closeShop();
       return;
     }
 
+    if (!controls.isLocked) return;
     if (isSniperAiming) {
       if (e.code === "KeyF") {
         toggleSniperScope();
       }
+      return;
+    }
+
+    if (e.code.startsWith("Digit")) {
+      const slot = Number(e.code.slice(5));
+      if (ownedWeapons.includes(slot)) switchWeapon(slot);
       return;
     }
 
@@ -429,32 +556,15 @@ function init() {
       case "Space":
         if (canJump) {
           velocityY = CONFIG.jumpForce;
+          audio.play("jump");
           canJump = false;
         }
         break;
-      case "Digit1":
-        if (ownedWeapons.includes(1)) switchWeapon(1);
-        break;
-      case "Digit2":
-        if (ownedWeapons.includes(2)) switchWeapon(2);
-        break;
-      case "Digit3":
-        if (ownedWeapons.includes(3)) switchWeapon(3);
-        break;
-      case "Digit4":
-        if (ownedWeapons.includes(4)) switchWeapon(4);
-        break;
-      case "Digit5":
-        if (ownedWeapons.includes(5)) switchWeapon(5);
-        break;
-      case "Digit6":
-        if (ownedWeapons.includes(6)) switchWeapon(6);
-        break;
       case "KeyC":
-        toggleCamera();
+        if (!e.repeat) toggleCamera();
         break;
       case "KeyF":
-        if (weaponIdx === 5 && !isThirdPerson) toggleSniperScope();
+        if (weaponIdx === 5 && viewMode === "first") toggleSniperScope();
         break;
       case "KeyR":
         if (!isReloading && weapons[weaponIdx].magSize !== Infinity)
@@ -480,7 +590,9 @@ function init() {
     }
   });
 
-  document.addEventListener("mousedown", () => (isShooting = true));
+  document.addEventListener("mousedown", (e) => {
+    if (e.button === 0 && controls.isLocked) isShooting = true;
+  });
   document.addEventListener("mouseup", () => (isShooting = false));
 
   document.addEventListener("wheel", (e) => {
@@ -500,22 +612,7 @@ function init() {
     }
   });
 
-  loader = new THREE.TextureLoader();
-  const grassTex = loader.load(
-    "https://threejs.org/examples/textures/terrain/grasslight-big.jpg",
-  );
-  grassTex.wrapS = grassTex.wrapT = THREE.RepeatWrapping;
-  grassTex.repeat.set(40, 40);
-  grassTex.colorSpace = THREE.SRGBColorSpace;
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(300, 300),
-    new THREE.MeshLambertMaterial({ map: grassTex }),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  grassTex.repeat.set(60, 60);
-  floor.updateMatrix();
-  floor.matrixAutoUpdate = false;
-  scene.add(floor);
+  scene.add(Utils.createGround());
 
   barrier = Utils.createBarrier();
   barrier.traverse((c) => {
@@ -533,9 +630,9 @@ function init() {
 
   treeColliders = Utils.createVegetation(scene, 290);
   bushColliders = Utils.createBushes(scene, 290, treeColliders);
-  thornyBushes = bushColliders.filter((b) => b.isThorny);
+  plants = treeColliders.concat(bushColliders);
+  plantGrid = buildSpatialGrid(plants, p => p.radius + 1.5);
   treeGrid = buildSpatialGrid(treeColliders, (t) => t.radius + 1.0);
-  thornyGrid = buildSpatialGrid(thornyBushes, (b) => b.radius + 0.5);
   worldChunks = [
     ...(treeColliders.chunks || []),
     ...(bushColliders.chunks || []),
@@ -559,6 +656,7 @@ function init() {
     else if (i === 4) weaponMesh.position.set(0.25, -0.25, -0.5);
     else if (i === 5) weaponMesh.position.set(0.18, -0.22, -0.45);
     else if (i === 6) weaponMesh.position.set(0.25, -0.15, -0.2);
+    else weaponMesh.position.set(0.26, -0.265, -0.47);
 
     fpsGroup.add(weaponMesh);
     fpsGroup.add(Utils.createFPSHands());
@@ -567,34 +665,36 @@ function init() {
     fpsWeapons[i] = fpsGroup;
 
     const tpsMesh = Utils.createWeaponMesh(i);
-    const offset = tpsOffsets[i];
-    tpsMesh.position.copy(offset.pos);
-    tpsMesh.rotation.copy(offset.rot);
+    tpsMesh.position.copy(tpsOffsets[i]);
+    tpsMesh.rotation.set(Math.PI / 2, Math.PI + weapons[i].pose.rightYaw, Math.PI);
     playerParts.rArm.add(tpsMesh);
     tpsMesh.visible = false;
     tpsWeapons[i] = tpsMesh;
   }
 
   scene.add(camera);
+  initAmmo();
   switchWeapon(1);
-  toggleCamera();
+  setCamera("rear");
 
   playerPos.set(0, 0, 0);
   playerContainer.position.copy(playerPos);
 
   window.addEventListener("resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
+    frontCamera.aspect = camera.aspect;
+    frontCamera.updateProjectionMatrix();
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
   });
 
-  initAmmo();
-
+  camera.position.set(0, CONFIG.camHeight3rd, CONFIG.camDist3rd);
+  camera.rotation.x = -0.08;
   buildShopUI();
   initHotbarRenderer();
   buildHotbar();
+  updateHotbarAmmo();
 
-  gameStartTime = performance.now();
   lastActionTime = performance.now();
 
   if (
@@ -647,7 +747,7 @@ function toggleSniperScope() {
     scopeOverlay.style.display = "none";
     hotbar.style.display = "flex";
     uiLayer.style.display = "block";
-    if (currentFpsMesh && !isThirdPerson) currentFpsMesh.visible = true;
+    if (currentFpsMesh && viewMode === "first") currentFpsMesh.visible = true;
   }
 }
 
@@ -660,10 +760,10 @@ function buildShopUI() {
     const div = document.createElement("div");
     div.className = "shop-item";
     div.innerHTML = `
-      <span class="shop-item-name">${w.name}</span>
+      <span class="shop-item-name">${w.name}${w.hint ? `<small>${w.hint}</small>` : ""}</span>
       <button class="shop-btn" id="btn-buy-${i}">$${w.price}</button>
-      <button class="shop-btn ammo-btn" id="btn-ammo-${i}" title="Купити обойму (${w.magSize} набоїв)">
-        🔋 $${w.ammoPrice}
+      <button class="shop-btn ammo-btn" id="btn-ammo-${i}" title="Поповнити запас">
+        +${ammoAmounts[i]} · $${w.ammoPrice}
       </button>
     `;
     container.appendChild(div);
@@ -676,7 +776,22 @@ function buildShopUI() {
   }
 }
 
+function updateMedkitButton() {
+  uiEls.medkit.disabled = hp >= 100 || hp <= 0 || money < CONFIG.medkitPrice;
+  uiEls.medkit.textContent = hp >= 100 ? "Здоров’я повне" : "$" + CONFIG.medkitPrice;
+}
+
+function buyMedkit() {
+  if (!inShopZone || hp <= 0 || hp >= 100 || money < CONFIG.medkitPrice) return;
+  hp = Math.min(100, hp + CONFIG.medkitHeal);
+  money -= CONFIG.medkitPrice;
+  audio.play("purchase");
+  updateUI();
+  updateShopButtons();
+}
+
 function updateShopButtons() {
+  updateMedkitButton();
   for (let i = 2; i <= WEAPON_COUNT; i++) {
     const btn = document.getElementById(`btn-buy-${i}`);
     const ammoBtn = document.getElementById(`btn-ammo-${i}`);
@@ -701,6 +816,7 @@ function buyWeapon(id) {
   if (money >= weapons[id].price && !ownedWeapons.includes(id)) {
     money -= weapons[id].price;
     ownedWeapons.push(id);
+    audio.play("purchase");
     ammoMag[id] = weapons[id].magSize;
     ammoReserve[id] = 0;
     updateUI();
@@ -714,14 +830,8 @@ function buyAmmo(id) {
   const w = weapons[id];
   if (ownedWeapons.includes(id) && money >= w.ammoPrice) {
     money -= w.ammoPrice;
-    let multiplier = 1;
-    if (id === 2) multiplier = 7;
-    else if (id === 3) multiplier = 5;
-    else if (id === 4) multiplier = 4;
-    else if (id === 5) multiplier = 3;
-    else if (id === 6) multiplier = 5;
-
-    ammoReserve[id] += w.magSize * multiplier;
+    ammoReserve[id] += ammoAmounts[id];
+    audio.play("purchase");
     updateUI();
     updateShopButtons();
     updateAmmoDisplay();
@@ -790,7 +900,15 @@ function resetGame() {
   velocityY = 0;
   playerKnockback.set(0, 0, 0);
 
-  zombies.forEach((z) => scene.remove(z));
+  effects.reset();
+  audio.stopLoops();
+  stepDistance = STEP_SPACING / 2;
+  stepSide = 1;
+  headshotTimer = 0;
+  uiEls.headshot.classList.remove("visible");
+  setCamera("rear");
+  treesDestroyed = 0;
+  zombies.forEach(removeZombie);
   zombies = [];
   bullets.forEach((b) => scene.remove(b));
   bullets = [];
@@ -806,18 +924,13 @@ function resetGame() {
   sanyaShootCooldown = {};
   nextZombieId = 0;
 
-  treeColliders.forEach((tree) => {
-    if (!tree.alive) {
-      tree.alive = true;
-      tree.hp = tree.maxHp;
-      tree.respawnTimer = 0;
-      Utils.showTree(tree);
-    } else {
-      tree.hp = tree.maxHp;
-    }
-  });
-
-  gameStartTime = performance.now();
+  for (const plant of plants) restorePlant(plant);
+  lastShot = 0;
+  isShooting = false;
+  burnDmgAccum = 0;
+  inShopZone = false;
+  document.getElementById("ui-layer").style.display = "block";
+  document.querySelectorAll(".hotbar-cell.reloading").forEach(el => el.classList.remove("reloading"));
   gameTimeSeconds = 0;
 
   initAmmo();
@@ -848,45 +961,57 @@ function switchWeapon(idx) {
   reloadTimer = 0;
   document.getElementById("reload-wrap").style.display = "none";
 
+  document.getElementById(`hotbar-cell-${weaponIdx}`)?.classList.remove("reloading");
   weaponIdx = idx;
   updateUI();
   updateAmmoDisplay();
 
   if (currentFpsMesh) currentFpsMesh.visible = false;
   currentFpsMesh = fpsWeapons[idx];
-  if (!isThirdPerson) currentFpsMesh.visible = true;
+  if (viewMode === "first") currentFpsMesh.visible = true;
 
   if (currentTpsMesh) currentTpsMesh.visible = false;
   currentTpsMesh = tpsWeapons[idx];
-  if (isThirdPerson) currentTpsMesh.visible = true;
+  if (viewMode !== "first") currentTpsMesh.visible = true;
 
   updateHotbarActive();
 }
 
-function toggleCamera() {
-  isThirdPerson = !isThirdPerson;
-  playerModel.visible = isThirdPerson;
-
-  if (currentFpsMesh) currentFpsMesh.visible = !isThirdPerson;
-  if (currentTpsMesh) currentTpsMesh.visible = isThirdPerson;
-
-  document.getElementById("aim").style.display =
-    isThirdPerson || isSniperAiming ? "none" : "block";
-
-  if (isThirdPerson && isSniperAiming) {
-    isSniperAiming = false;
-    camera.fov = normalFOV;
-    camera.updateProjectionMatrix();
-    document.getElementById("sniper-scope").style.display = "none";
-    document.getElementById("hotbar").style.display = "flex";
-  }
-
-  document.getElementById("aim").style.opacity = isThirdPerson ? "0.2" : "1";
+function setCamera(mode) {
+  viewMode = mode;
+  frontLight.visible = mode === "front";
+  const external = mode !== "first";
+  playerModel.visible = external;
+  if (currentFpsMesh) currentFpsMesh.visible = !external;
+  if (currentTpsMesh) currentTpsMesh.visible = external;
+  document.getElementById("aim").style.display = mode === "front" ? "none" : "block";
+  document.getElementById("aim").style.opacity = external ? "0.8" : "1";
+  document.getElementById("camera-hint").textContent =
+    mode === "front" ? "[C] Спереду" : mode === "rear" ? "[C] Ззаду" : "[C] Від очей";
 }
 
-function spawnCoin() {
-  if (coins.length >= 25 || Math.random() > CONFIG.coinSpawnChance) return;
-  if (inShopZone) return;
+function toggleCamera() {
+  setCamera({ rear: "first", first: "front", front: "rear" }[viewMode]);
+}
+
+function positionFrontCamera() {
+  _playerHead.set(playerPos.x, playerPos.y + 1.1, playerPos.z);
+  _camDirNorm.set(0.72, 0.17, -1).normalize().applyQuaternion(playerContainer.quaternion);
+  let distance = 3.65;
+  _camRay.set(_playerHead, _camDirNorm);
+  if (_camRay.intersectBox(_shopAABB, _camHitPoint)) {
+    distance = Math.min(distance, Math.max(0.45, _playerHead.distanceTo(_camHitPoint) - 0.25));
+  }
+  distance = Math.min(distance, terrain.groundHit(_playerHead, _camDirNorm, distance, 0.25));
+  frontCamera.position.copy(_playerHead).addScaledVector(_camDirNorm, distance);
+  frontCamera.lookAt(_playerHead);
+  frontLight.position.copy(frontCamera.position);
+  frontLight.position.y += 1.4;
+}
+
+function spawnCoin(dt = 1 / 60) {
+  if (inShopZone || isShopOpen || coins.length >= 25) return;
+  if (Math.random() > 1 - (1 - CONFIG.coinSpawnChance) ** (60 * dt)) return;
   const coin = Utils.createCoin();
   const angle = Math.random() * Math.PI * 2;
   const dist = 10 + Math.random() * 40;
@@ -900,7 +1025,7 @@ function spawnCoin() {
     -CONFIG.playAreaHalf,
     CONFIG.playAreaHalf,
   );
-  coin.position.set(x, 1, z);
+  coin.position.set(x, terrain.heightAt(x, z) + 1, z);
   scene.add(coin);
   coins.push(coin);
 }
@@ -911,32 +1036,20 @@ function getDifficultyMultiplier() {
   return CONFIG.difficultyMin + (1.0 - CONFIG.difficultyMin) * t;
 }
 
-function spawnZombie() {
-  if (zombies.length > 30 || Math.random() > CONFIG.zombieSpawnChance) return;
+function spawnZombie(dt = 1 / 60) {
+  if (inShopZone || isShopOpen || zombies.length > 30) return;
+  const chance = CONFIG.zombieSpawnChance * Math.min(1, 0.75 + gameTimeSeconds / 720);
+  if (Math.random() > 1 - (1 - chance) ** (60 * dt)) return;
 
   const diff = getDifficultyMultiplier();
 
-  const rnd = Math.random();
-  const stoneChance = 0.05 + 0.03 * diff;
-  const fireChance = 0.06 + 0.04 * diff;
-  const iceChance = 0.05 + 0.03 * diff;
-  const sanyaChance = 0.05;
+  const specialType = chooseType(Math.random(), diff, gameTimeSeconds, treesDestroyed);
+  const variant = variants[specialType];
 
-  let specialType = null;
-  if (rnd < sanyaChance) specialType = "sanya";
-  else if (rnd < sanyaChance + stoneChance) specialType = "stone";
-  else if (rnd < sanyaChance + stoneChance + fireChance) specialType = "fire";
-  else if (rnd < sanyaChance + stoneChance + fireChance + iceChance)
-    specialType = "ice";
-
-  let isTank = false;
-  if (specialType === null) {
-    isTank = Math.random() < 0.15 * diff;
-  } else if (specialType !== "sanya") {
-    isTank = Math.random() < 0.1 * diff;
-  }
-  const isFast = specialType === null && Math.random() < 0.2 * diff;
-  const isStrong = specialType === null && Math.random() < 0.2 * diff;
+  const mutationChance = diff * THREE.MathUtils.clamp((gameTimeSeconds - 20) / 100, 0, 1);
+  const isTank = specialType !== "sanya" && Math.random() < (specialType ? 0.1 : 0.15) * mutationChance;
+  const isFast = !specialType && Math.random() < 0.2 * mutationChance;
+  const isStrong = !specialType && Math.random() < 0.2 * mutationChance;
 
   let zHp = 50 + 50 * diff;
   let zSpeed = CONFIG.zombieBaseSpeed * (0.6 + 0.4 * diff);
@@ -946,8 +1059,6 @@ function spawnZombie() {
   let zColor = 0x558855;
   let zResist = 1.0;
   let zScoreBonus = 1;
-  let bazookaMultiplier = 1.0;
-  let bulletMultiplier = 1.0;
   let zData;
 
   if (isTank) {
@@ -977,46 +1088,30 @@ function spawnZombie() {
     zScoreBonus += 5;
   }
 
-  if (specialType === "stone") {
-    zHp *= 3.0;
-    zSpeed *= 0.4;
-    zDamage *= 1.3;
-    zReward += 40;
-    zScoreBonus += 20;
-    bazookaMultiplier = 3.0;
-    bulletMultiplier = 0.5;
-    if (isTank) {
+  if (variant) {
+    zHp *= variant.hp;
+    zSpeed *= variant.speed;
+    zDamage *= variant.attack;
+    zReward += variant.reward - CONFIG.zombieBaseReward;
+    zScoreBonus += variant.score;
+    zResist *= variant.resist;
+    if (isTank && specialType === "stone") {
       zScale = 1.6;
-      zResist = 4.0;
-    }
-    zData = Utils.createStoneZombieModel();
-  } else if (specialType === "fire") {
-    zHp *= 0.65;
-    zSpeed *= 1.55;
-    zReward += 30;
-    zScoreBonus += 15;
-    if (isTank) {
+      zResist = 4;
+    } else if (isTank && (specialType === "ice" || specialType === "fire")) {
       zScale = 1.4;
-      zHp *= 2.0;
-      zResist = 2.0;
+      zHp *= 2;
+      zResist = specialType === "fire" ? 2 : 2.5;
     }
-    zData = Utils.createFireZombieModel();
-  } else if (specialType === "ice") {
-    zHp *= 1.25;
-    zSpeed *= 0.65;
-    zReward += 30;
-    zScoreBonus += 15;
-    if (isTank) {
-      zScale = 1.4;
-      zHp *= 2.0;
-      zResist = 2.5;
-    }
-    zData = Utils.createIceZombieModel();
+    if (specialType === "stone") zData = Utils.createStoneZombieModel();
+    else if (specialType === "fire") zData = Utils.createFireZombieModel();
+    else if (specialType === "ice") zData = Utils.createIceZombieModel();
+    else zData = Utils.createVariantModel(specialType);
   } else if (specialType === "sanya") {
     zHp = 80 + 20 * diff;
     zSpeed = CONFIG.zombieBaseSpeed * 0.9;
     zDamage = 2;
-    zReward = 60;
+    zReward = 45;
     zScoreBonus = 30;
     zData = Utils.createSanyaZombieModel();
   } else {
@@ -1053,6 +1148,7 @@ function spawnZombie() {
     );
     if (Math.hypot(clampedX - playerPos.x, clampedZ - playerPos.z) < 35)
       continue;
+    if (hasNearbyTreeBlock(clampedX, clampedZ, 0.35 * zScale)) continue;
     x = clampedX;
     z = clampedZ;
     valid = true;
@@ -1060,14 +1156,16 @@ function spawnZombie() {
   }
   if (!valid) return;
 
-  mesh.position.set(x, 0, z);
+  mesh.position.set(x, terrain.heightAt(x, z), z);
 
   mesh.userData = {
     hp: zHp,
     maxHp: zHp,
     speed: zSpeed,
     damage: zDamage,
-    reward: Math.round(zReward * diff * CONFIG.zombieRewardMultiplier),
+    name: zombieName(specialType, { isStrong, isFast, isTank }),
+    growlIn: 1 + Math.random() * 5,
+    reward: Math.round(zReward * Math.max(0.5, diff) * CONFIG.zombieRewardMultiplier),
     scoreBonus: Math.floor(zScoreBonus * (0.5 + 0.5 * diff)),
     parts: zData.parts,
     offset: Math.random() * 100,
@@ -1080,8 +1178,8 @@ function spawnZombie() {
     attackTimer: 0,
     bushDmgCooldown: 0,
     knockbackResist: zResist,
-    bazookaMultiplier: bazookaMultiplier,
-    bulletMultiplier: bulletMultiplier,
+    ...newEffects(),
+    attackPush: (variant?.push ?? 20) * (isTank ? 1.25 : 1),
     id: nextZombieId++,
     specialType: specialType,
     detailMeshes: zData.detailMeshes,
@@ -1091,10 +1189,21 @@ function spawnZombie() {
   zombies.push(mesh);
 }
 
+function removeZombie(z) {
+  const sprite = z.userData.hpSprite;
+  if (sprite) {
+    sprite.material.map.dispose();
+    sprite.material.dispose();
+  }
+  delete sanyaShootCooldown[z.userData.id];
+  scene.remove(z);
+}
+
 function killZombie(index) {
   const z = zombies[index];
   if (!z) return;
-  scene.remove(z);
+  worldSound("zombieDeath", z.position);
+  removeZombie(z);
   zombies.splice(index, 1);
   score += z.userData.scoreBonus || 1;
   money += z.userData.reward;
@@ -1111,7 +1220,8 @@ function flashZombieHit(z) {
   z.userData.hitFlashTimer = 0.1;
 }
 
-function createExplosion(pos, radius) {
+function createExplosion(pos, radius, pierced, headTarget = null) {
+  worldSound("explosion", pos);
   const ex = Utils.createExplosionEffect();
   ex.position.copy(pos);
   ex.userData.life = 0.55;
@@ -1122,31 +1232,19 @@ function createExplosion(pos, radius) {
 
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
-    const dist = z.position.distanceTo(pos);
+    if (pierced?.has(z.userData.id)) continue;
+    _knockDir.subVectors(z.position, pos);
+    _knockDir.y += z.scale.y;
+    const dist = _knockDir.length();
     if (dist < radius) {
-      const dmg =
-        weapons[6].damage *
-        (1 - dist / radius) *
-        (z.userData.bazookaMultiplier || 1.0);
-      z.userData.hp -= dmg;
-      if (z.userData.hp > 0) {
-        ensureZombieHpSprite(z);
-        flashZombieHit(z);
-      }
-      z.userData.isProvoked = true;
-      const push = new THREE.Vector3()
-        .subVectors(z.position, pos)
-        .normalize()
-        .multiplyScalar(15 / z.userData.knockbackResist);
-      z.userData.velocity.add(push);
-      z.userData.velocityY = Math.min(
-        z.userData.velocityY + 10 / z.userData.knockbackResist,
-        CONFIG.zombieMaxAirVelocityY,
-      );
-      if (z.userData.hp <= 0) {
-        killZombie(i);
-      }
+      hitZombie(z, "explosive", weapons[6].damage * (1 - dist / radius), _knockDir.normalize(), z === headTarget);
     }
+  }
+  for (const plant of plants) {
+    if (!plant.alive) continue;
+    const dy = Math.max(plant.y - pos.y, 0, pos.y - plant.y - plant.height);
+    const dist = Math.max(0, Math.hypot(plant.x - pos.x, dy, plant.z - pos.z) - plant.radius);
+    if (dist < radius) damagePlant(plant, weapons[6].damage * 0.5 * (1 - dist / radius));
   }
 }
 
@@ -1198,13 +1296,13 @@ function updateAmmoDisplay() {
     el.classList.remove("low");
     return;
   }
-  const mag = ammoMag[weaponIdx] ?? 0;
+  const mag = Math.ceil(ammoMag[weaponIdx] ?? 0);
   if (weaponIdx === 1) {
     el.textContent = `${mag} / ∞`;
     el.classList.toggle("low", mag === 0);
     return;
   }
-  const res = ammoReserve[weaponIdx] ?? 0;
+  const res = Math.ceil(ammoReserve[weaponIdx] ?? 0);
   el.textContent = `${mag} / ${res}`;
   el.classList.toggle("low", mag === 0);
 }
@@ -1221,99 +1319,227 @@ function updateHotbarAmmo() {
       el.textContent = `${mag}|∞`;
       el.classList.toggle("empty", mag === 0);
     } else {
-      const mag = ammoMag[i] ?? 0;
-      const res = ammoReserve[i] ?? 0;
+      const mag = Math.ceil(ammoMag[i] ?? 0);
+      const res = Math.ceil(ammoReserve[i] ?? 0);
       el.textContent = `${mag}|${res}`;
       el.classList.toggle("empty", mag === 0);
     }
   }
 }
 
-function shoot() {
-  if (inShopZone) return;
-  if (isReloading) return;
-  const w = weapons[weaponIdx];
-  if (w.magSize !== Infinity) {
-    if (ammoMag[weaponIdx] <= 0) {
-      if (weaponIdx === 1 || ammoReserve[weaponIdx] > 0) startReload();
-      return;
+function restorePlant(plant) {
+  plant.hp = plant.maxHp;
+  plant.shownHp = null;
+  plant.respawnTimer = 0;
+  Utils.setPlantAlive(plant, true);
+  worldVisibilityDirty = true;
+}
+
+function damagePlant(plant, amount, byPlayer = true) {
+  if (!plant.alive) return;
+  plant.hp -= amount;
+  if (plant.hp > 0) {
+    if (plant.hpSprite && Math.ceil(plant.hp) !== plant.shownHp) {
+      plant.shownHp = Math.ceil(plant.hp);
+      Utils.updateHealthSprite(plant.hpSprite, plant.hp, plant.maxHp);
+      plant.hpSprite.visible = true;
+    }
+    return;
+  }
+  plant.respawnTimer = CONFIG.treeRespawnTime + Math.random() * 20;
+  Utils.setPlantAlive(plant, false);
+  worldSound(plant.type === "bush" ? "bush" : "tree", plant);
+  if (byPlayer && plant.type !== "bush") {
+    treesDestroyed++;
+    updateUI();
+  }
+}
+
+function scorchNearbyPlants(z, dt) {
+  const pos = z.position;
+  for (const p of getCellItems(plantGrid, pos.x, pos.z)) {
+    if (!p.alive || pos.y > p.y + p.height) continue;
+    if ((p.x - pos.x) ** 2 + (p.z - pos.z) ** 2 < (p.radius + 0.9 * z.scale.x) ** 2) {
+      damagePlant(p, CONFIG.fireAuraDPS * dt, false);
     }
   }
+}
 
-  lastActionTime = performance.now();
-  const now = performance.now();
-  if (now - lastShot < w.delay) return;
-  lastShot = now;
+function hitZombie(z, type, amount, dir, headshot = false) {
+  const data = z.userData;
+  const dealt = directHit(data, type, amount, headshot);
+  if (headshot && dealt > 0) {
+    headshotTimer = 0.65;
+    uiEls.headshot.classList.add("visible");
+  }
+  if (data.hp <= 0) {
+    killZombie(zombies.indexOf(z));
+    return;
+  }
+  if (dealt > 0) {
+    worldSound("zombieHurt", z.position);
+    if (type !== "flame") flashZombieHit(z);
+  }
+  const factor = impulseFactor(data, type) / z.scale.x;
+  if (factor === 0) return;
+  let force = amount * CONFIG.zombieKnockbackFactor, lift = 4.5;
+  if (type === "explosive") { force = 15; lift = 10; }
+  if (type === "water") { force = 38; lift = 6; }
+  if (type === "acid") { force = 3; lift = 0.8; }
+  data.velocity.x += dir.x * force * factor;
+  data.velocity.z += dir.z * force * factor;
+  if (type === "explosive" || z.position.y <= terrain.heightAt(z.position.x, z.position.z) + 0.05) {
+    data.velocityY = Math.min(Math.max(data.velocityY, lift * factor), CONFIG.zombieMaxAirVelocityY);
+  }
+}
 
-  if (w.magSize !== Infinity) {
-    ammoMag[weaponIdx] -= Math.min(w.count, ammoMag[weaponIdx]);
+function splashAcid(pos) {
+  effects.impact(pos, "acid");
+  worldSound("corrosion", pos);
+  for (const z of zombies) {
+    const dy = Math.max(0, z.position.y - pos.y, pos.y - z.position.y - 2.15 * z.scale.y);
+    if ((z.position.x - pos.x) ** 2 + dy ** 2 + (z.position.z - pos.z) ** 2 <= ACID.splash ** 2) {
+      z.userData.poison = ACID.poison;
+      z.userData.isProvoked = true;
+    }
+  }
+}
+
+function dodgeShot(origin, dir, range) {
+  for (const z of zombies) {
+    const d = z.userData;
+    if (d.specialType !== "wind" || d.dodgeCooldown > 0) continue;
+    _target.subVectors(z.position, origin);
+    _target.y += z.scale.y;
+    const ahead = _target.dot(dir);
+    if (ahead < 1 || ahead > Math.min(35, range)) continue;
+    if (_target.lengthSq() - ahead ** 2 > (1.4 * z.scale.x) ** 2) continue;
+    d.dodgeCooldown = 1.35;
+    const side = Math.random() < 0.5 ? 16 : -16;
+    d.velocity.x += dir.z * side;
+    d.velocity.z -= dir.x * side;
+  }
+}
+
+function aimWeapon() {
+  const gun = viewMode !== "first" ? currentTpsMesh : currentFpsMesh.children[0];
+  gun.getObjectByName("muzzle").getWorldPosition(_muzzlePos);
+  camera.getWorldDirection(_aimDir);
+  const hit = traceShot(camera.position, _aimDir, 120, terrain, plants, zombies, null, CONFIG);
+  let distance = Math.min(120, hit.distance);
+  for (const w of hit.wind) distance = Math.min(distance, w.distance);
+  _target.copy(camera.position).addScaledVector(_aimDir, distance);
+  _shotDir.subVectors(_target, _muzzlePos).normalize();
+  if (_shotDir.dot(_aimDir) < 0.1) _shotDir.copy(_aimDir);
+}
+
+function fireStream(w, dt) {
+  const duration = Math.min(dt, ammoMag[weaponIdx] / w.fuelPerSecond);
+  const before = Math.ceil(ammoMag[weaponIdx]);
+  ammoMag[weaponIdx] -= duration * w.fuelPerSecond;
+  if (ammoMag[weaponIdx] < 1e-8) ammoMag[weaponIdx] = 0;
+  if (before !== Math.ceil(ammoMag[weaponIdx])) {
     updateAmmoDisplay();
     updateHotbarAmmo();
-    if (ammoMag[weaponIdx] <= 0) {
-      if (weaponIdx === 1 || ammoReserve[weaponIdx] > 0) {
-        setTimeout(() => startReload(), 200);
+  }
+  flameActive = true;
+  const hit = traceShot(_muzzlePos, _shotDir, w.range, terrain, plants, zombies, null, CONFIG);
+  effects.flame(_muzzlePos, _shotDir, Math.min(hit.distance, w.range), gameTimeSeconds);
+  const amount = w.damage * duration;
+  for (const pass of hit.wind) hitZombie(pass.zombie, "flame", amount, _shotDir, pass.headshot);
+  if (hit.zombie) hitZombie(hit.zombie, "flame", amount, _shotDir, hit.headshot);
+  if (hit.plant) damagePlant(hit.plant, amount * 2);
+}
+
+function shoot(dt) {
+  if (inShopZone || isReloading) return;
+  const w = weapons[weaponIdx];
+  if (ammoMag[weaponIdx] <= 0) {
+    startReload();
+    return;
+  }
+  const now = performance.now();
+  if (now - lastShot < w.delay) return;
+  lastShot = lastActionTime = now;
+  aimWeapon();
+  dodgeShot(_muzzlePos, _shotDir, w.range ?? w.speed * 3);
+  if (w.type === "flame") {
+    fireStream(w, dt);
+  } else {
+    audio.play("weapon" + weaponIdx);
+    ammoMag[weaponIdx]--;
+    updateAmmoDisplay();
+    updateHotbarAmmo();
+    if (currentFpsMesh && viewMode === "first") {
+      const mesh = currentFpsMesh.children[0];
+      mesh.position.z += w.delay < 200 ? 0.042 : 0.12;
+      mesh.rotation.x += w.delay < 200 ? 0.028 : 0.09;
+    }
+    for (let i = 0; i < w.count; i++) {
+      const dir = _shotDir.clone();
+      if (w.spread > 0 && !isSniperAiming) {
+        dir.x += (Math.random() - 0.5) * w.spread;
+        dir.y += (Math.random() - 0.5) * w.spread;
+        dir.z += (Math.random() - 0.5) * w.spread;
+        dir.normalize();
       }
+      const bullet = Utils.createProjectileMesh(weaponIdx);
+      bullet.position.copy(_muzzlePos);
+      bullet.lookAt(_bHit.copy(_muzzlePos).add(dir));
+      bullet.userData = { dir, weapon: w, traveled: 0, life: 3, pierced: new Set() };
+      scene.add(bullet);
+      bullets.push(bullet);
     }
   }
+  if (ammoMag[weaponIdx] <= 0) startReload();
+}
 
-  if (currentFpsMesh && !isThirdPerson) {
-    currentFpsMesh.children[0].position.z += 0.15;
-    currentFpsMesh.children[0].rotation.x += 0.1;
-  }
+function splashWater(pos) {
+  effects.impact(pos, "water");
+  worldSound("splash", pos);
+}
 
-  const startPos = new THREE.Vector3();
-  let activeWeaponGroup = isThirdPerson
-    ? currentTpsMesh
-    : currentFpsMesh.children[0];
-  const muzzle = activeWeaponGroup.getObjectByName("muzzle");
-  if (muzzle) {
-    muzzle.getWorldPosition(startPos);
-  } else {
-    startPos.copy(isThirdPerson ? playerPos : camera.position);
-  }
-
-  let finalDir;
-  if (isSniperAiming) {
-    finalDir = new THREE.Vector3();
-    camera.getWorldDirection(finalDir);
-  } else if (isThirdPerson) {
-    const rayDir = new THREE.Vector3();
-    camera.getWorldDirection(rayDir);
-    const targetPoint = camera.position.clone().add(rayDir.multiplyScalar(50));
-    finalDir = new THREE.Vector3()
-      .subVectors(targetPoint, startPos)
-      .normalize();
-  } else {
-    finalDir = new THREE.Vector3();
-    camera.getWorldDirection(finalDir);
-  }
-
-  for (let i = 0; i < w.count; i++) {
-    const dir = finalDir.clone();
-    if (w.spread > 0 && !isSniperAiming) {
-      dir.x += (Math.random() - 0.5) * w.spread;
-      dir.y += (Math.random() - 0.5) * w.spread;
-      dir.z += (Math.random() - 0.5) * w.spread;
-      dir.normalize();
+function updateBullets(dt) {
+  for (let i = bullets.length - 1; i >= 0; i--) {
+    const b = bullets[i];
+    const { dir, weapon: w, pierced } = b.userData;
+    const distance = w.speed * dt;
+    const hit = traceShot(b.position, dir, distance, terrain, plants, zombies, pierced, CONFIG);
+    for (const pass of hit.wind) {
+      pierced.add(pass.zombie.userData.id);
+      const damage = shotDamage(w, b.userData.traveled + pass.distance);
+      hitZombie(pass.zombie, w.type, damage, dir, pass.headshot);
+      _bHit.copy(b.position).addScaledVector(dir, pass.distance);
+      if (w.type === "acid") splashAcid(_bHit);
+      if (w.type === "water") splashWater(_bHit);
     }
-    const vel = dir.multiplyScalar(w.speed);
-    const bullet = Utils.createProjectileMesh(weaponIdx);
-    bullet.position.copy(startPos);
-    bullet.lookAt(_bHit.copy(startPos).add(vel));
-    bullet.userData = {
-      vel: vel,
-      life: 3.0,
-      damage: w.damage,
-      type: w.type,
-      aoe: w.aoe || 0,
-      prevPos: startPos.clone(),
-    };
-    scene.add(bullet);
-    bullets.push(bullet);
+    const step = Math.min(distance, hit.distance);
+    b.position.addScaledVector(dir, step);
+    b.userData.traveled += step;
+    b.userData.life -= dt;
+    if (hit.distance !== Infinity) {
+      if (hit.blocked) {
+        if (w.type === "water") splashWater(b.position);
+      } else if (w.type === "explosive") {
+        createExplosion(b.position, w.aoe, pierced, hit.headshot ? hit.zombie : null);
+      } else {
+        const amount = shotDamage(w, b.userData.traveled);
+        if (hit.zombie) hitZombie(hit.zombie, w.type, amount, dir, hit.headshot);
+        if (hit.plant) damagePlant(hit.plant, amount);
+        if (w.type === "acid") splashAcid(b.position);
+        if (w.type === "water") splashWater(b.position);
+      }
+    } else if (b.userData.life > 0 &&
+        Math.abs(b.position.x) < terrain.size / 2 && Math.abs(b.position.z) < terrain.size / 2) {
+      continue;
+    }
+    scene.remove(b);
+    bullets.splice(i, 1);
   }
 }
 
 function updateUI() {
+  if (isShopOpen) updateShopButtons();
   if (uiEls.weapon) {
     uiEls.weapon.innerText = weapons[weaponIdx].name;
     uiEls.weapon.style.color =
@@ -1321,6 +1547,11 @@ function updateUI() {
   }
   if (uiEls.hp) uiEls.hp.innerText = Math.ceil(hp);
   if (uiEls.score) uiEls.score.innerText = score;
+  if (uiEls.trees) {
+    uiEls.trees.textContent = treesDestroyed < WOOD_THRESHOLD
+      ? `Дерева ${treesDestroyed}/${WOOD_THRESHOLD}` : "Ліс прокинувся";
+    uiEls.trees.classList.toggle("awake", treesDestroyed >= WOOD_THRESHOLD);
+  }
   if (uiEls.money) uiEls.money.innerText = "$" + money;
   updateAmmoDisplay();
   updateHotbarAmmo();
@@ -1347,11 +1578,19 @@ function animate() {
   updateFpsCounter(time);
 
   if (!controls.isLocked && !inShopZone) {
-    renderer.render(scene, camera);
+    renderer.render(scene, activeCamera());
     return;
   }
 
-  gameTimeSeconds = (time - gameStartTime) / 1000;
+  gameTimeSeconds += dt;
+  flameActive = false;
+  let burning = burnTimer > 0 ? 1 : 0;
+  let corrosion = 0;
+  if (headshotTimer > 0) {
+    headshotTimer -= dt;
+    if (headshotTimer <= 0) uiEls.headshot.classList.remove("visible");
+  }
+  effects.startFrame(dt);
   const wholeSec = Math.floor(gameTimeSeconds);
   if (wholeSec !== lastTimerSec) {
     lastTimerSec = wholeSec;
@@ -1403,9 +1642,8 @@ function animate() {
     burnTimer -= dt;
     burnDmgAccum += dt;
     if (burnDmgAccum >= 1.0) {
-      hp -= CONFIG.burnDPS;
+      hurtPlayer(CONFIG.burnDPS);
       burnDmgAccum -= 1.0;
-      updateUI();
     }
     if (burnOverlay) {
       burnOverlay.classList.add("burning");
@@ -1425,18 +1663,13 @@ function animate() {
     }
   }
 
-  const playerInThornyBush = isPointInThornyBush(
-    playerPos.x,
-    playerPos.y,
-    playerPos.z,
-  );
+  const playerBush = bushAt(playerPos.x, playerPos.y, playerPos.z);
+  const playerInThornyBush = playerBush?.isThorny;
 
   if (playerBushDmgCooldown > 0) playerBushDmgCooldown -= dt;
   if (playerInThornyBush && !inShopZone && playerBushDmgCooldown <= 0) {
-    hp -= CONFIG.thornyBushDPS;
+    hurtPlayer(CONFIG.thornyBushDPS);
     playerBushDmgCooldown = 1.0;
-    lastActionTime = time;
-    updateUI();
     triggerDamageFlash(0.35);
   }
 
@@ -1460,10 +1693,14 @@ function animate() {
 
   for (let i = sanyaBullets.length - 1; i >= 0; i--) {
     const sb = sanyaBullets[i];
+    _enemyShotDir.copy(sb.userData.vel).normalize();
+    const shield = shopHit(sb.position, _enemyShotDir, sb.userData.vel.length() * dt, CONFIG);
     sb.position.addScaledVector(sb.userData.vel, dt);
     sb.userData.life -= dt;
     if (
+      shield !== Infinity ||
       sb.userData.life <= 0 ||
+      sb.position.y <= terrain.heightAt(sb.position.x, sb.position.z) ||
       Math.abs(sb.position.x) > CONFIG.playAreaHalf + 10 ||
       Math.abs(sb.position.z) > CONFIG.playAreaHalf + 10
     ) {
@@ -1474,24 +1711,21 @@ function animate() {
     const sdx = sb.position.x - playerPos.x;
     const sdy = sb.position.y - (playerPos.y + 1.0);
     const sdz = sb.position.z - playerPos.z;
-    if (sdx * sdx + sdy * sdy + sdz * sdz < 2.25) {
-      hp -= sb.userData.damage;
-      lastActionTime = time;
-      updateUI();
+    if (!inShopZone && sdx * sdx + sdy * sdy + sdz * sdz < 2.25) {
+      hurtPlayer(sb.userData.damage);
       triggerDamageFlash(0.5);
       scene.remove(sb);
       sanyaBullets.splice(i, 1);
     }
   }
 
-  for (const tree of treeColliders) {
-    if (!tree.alive) {
-      tree.respawnTimer -= dt;
-      if (tree.respawnTimer <= 0) {
-        tree.alive = true;
-        tree.hp = tree.maxHp;
-        Utils.showTree(tree);
-        worldVisibilityDirty = true;
+  for (const plant of plants) {
+    if (!plant.alive) {
+      plant.respawnTimer -= dt;
+      if (plant.respawnTimer <= 0) {
+        if (plant.type !== "bush" &&
+            Math.hypot(plant.x - playerPos.x, plant.z - playerPos.z) < plant.radius + 0.4) continue;
+        restorePlant(plant);
       }
     }
   }
@@ -1504,11 +1738,11 @@ function animate() {
     worldVisibilityDirty = false;
   }
 
-  renderer.render(scene, camera);
-
   if (hp <= 0) {
     if (!isGameOver) {
       isGameOver = true;
+      audio.stopLoops();
+      audio.play("death");
       controls.unlock();
       document.getElementById("final-score").innerText = score;
       document.getElementById("game-over").style.display = "flex";
@@ -1516,29 +1750,11 @@ function animate() {
     return;
   }
 
-  const distToShop = Math.hypot(
-    playerPos.x - CONFIG.shopPos.x,
-    playerPos.z - CONFIG.shopPos.z,
-  );
-  if (distToShop < CONFIG.shopRadius) {
-    if (!inShopZone) {
-      inShopZone = true;
-      controls.unlock();
-      updateShopButtons();
-    }
-  } else {
-    if (inShopZone) {
-      inShopZone = false;
-      closeShop();
-    }
-  }
-
-  const canMove = controls.isLocked || inShopZone;
-  if (isShooting && !inShopZone && controls.isLocked) shoot();
+  const canMove = controls.isLocked && !isShopOpen;
+  _prevPlayerPos.copy(playerPos);
 
   velocityY -= CONFIG.gravity * dt;
-  playerKnockback.x *= 0.9;
-  playerKnockback.z *= 0.9;
+  playerKnockback.multiplyScalar(0.9 ** (dt * 60));
 
   _moveForwardVec.set(0, 0, -1).applyQuaternion(camera.quaternion);
   _moveForwardVec.y = 0;
@@ -1583,12 +1799,6 @@ function animate() {
     if (!collision) playerPos.add(_moveVec);
   }
 
-  playerPos.y += velocityY * dt;
-  if (playerPos.y < 0) {
-    playerPos.y = 0;
-    velocityY = 0;
-    canJump = true;
-  }
   playerPos.x = THREE.MathUtils.clamp(
     playerPos.x,
     -CONFIG.playAreaHalf,
@@ -1599,9 +1809,38 @@ function animate() {
     -CONFIG.playAreaHalf,
     CONFIG.playAreaHalf,
   );
+  const floorY = terrain.heightAt(playerPos.x, playerPos.z);
+  playerPos.y += velocityY * dt;
+  if (canJump || playerPos.y <= floorY) {
+    playerPos.y = floorY;
+    velocityY = 0;
+    canJump = true;
+  }
   playerContainer.position.copy(playerPos);
+  const inside = Math.hypot(playerPos.x - CONFIG.shopPos.x, playerPos.z - CONFIG.shopPos.z) < CONFIG.shopRadius;
+  if (inside && !inShopZone) {
+    inShopZone = true;
+    controls.unlock();
+    updateShopButtons();
+  } else if (!inside && inShopZone) {
+    inShopZone = false;
+    if (isShopOpen) closeShop();
+  }
 
-  if (isThirdPerson) {
+  if (canJump && canMove) {
+    const walked = Math.hypot(playerPos.x - _prevPlayerPos.x, playerPos.z - _prevPlayerPos.z);
+    stepDistance += walked;
+    if (walked > 0.001 && (playerBush || bushAt(playerPos.x, playerPos.y, playerPos.z))) {
+      audio.play("rustle");
+    }
+    if (stepDistance >= STEP_SPACING) {
+      stepDistance %= STEP_SPACING;
+      stepSide *= -1;
+      audio.play("step", 1, stepSide * 0.06);
+    }
+  }
+
+  if (viewMode !== "first") {
     _camEuler.setFromQuaternion(camera.quaternion);
     playerContainer.rotation.y = _camEuler.y;
     _camDirNorm.set(0, 0, 1).applyQuaternion(camera.quaternion);
@@ -1613,35 +1852,35 @@ function animate() {
       const hitDist = _playerHead.distanceTo(_camHitPoint);
       if (hitDist < camDist) camDist = Math.max(0.4, hitDist - 0.25);
     }
-    camera.position.copy(_playerHead).addScaledVector(_camDirNorm, camDist);
+    camDist = Math.min(camDist, terrain.groundHit(_playerHead, _camDirNorm, camDist, 0.25));
+    if (viewMode === "front") {
+      camera.position.set(playerPos.x, playerPos.y + CONFIG.camHeight, playerPos.z);
+      positionFrontCamera();
+    } else {
+      camera.position.copy(_playerHead).addScaledVector(_camDirNorm, camDist);
+    }
 
     const isMoving = _moveVec.lengthSq() > 0.0001;
     if (isMoving) {
-      const t = time * 0.015;
-      playerParts.lLeg.rotation.x = Math.sin(t);
-      playerParts.rLeg.rotation.x = Math.sin(t + Math.PI);
+      const swing = stepSide * Math.cos(Math.PI * stepDistance / STEP_SPACING);
+      playerParts.lLeg.rotation.x = swing;
+      playerParts.rLeg.rotation.x = -swing;
     } else {
       playerParts.lLeg.rotation.x = 0;
       playerParts.rLeg.rotation.x = 0;
     }
 
     const pose = weapons[weaponIdx].pose;
-    _armFwd.set(0, 0, -1).applyQuaternion(playerContainer.quaternion).normalize();
-    const flatLen = Math.hypot(_armFwd.x, _armFwd.z);
-    const aimAngle = Math.max(
-      -1.2,
-      Math.min(1.2, Math.atan2(_armFwd.y, flatLen > 0.0001 ? 1 : 0)),
-    );
-    _armEuler.set(pose.rRot.x - aimAngle, pose.rRot.y, pose.rRot.z, "YXZ");
-    playerParts.rArm.rotation.copy(_armEuler);
-    _armEuler.set(pose.lRot.x - aimAngle, pose.lRot.y, pose.lRot.z, "YXZ");
-    playerParts.lArm.rotation.copy(_armEuler);
+    const aimAngle = THREE.MathUtils.clamp(_camEuler.x, -1.2, 1.2);
+    playerParts.rArm.rotation.set(1.5 + aimAngle, pose.rightYaw, 0, "YXZ");
+    playerParts.lArm.rotation.set(1.51 + aimAngle, -pose.leftYaw, 0, "YXZ");
+    playerParts.lArm.scale.y = pose.reach;
   } else {
     camera.position.set(playerPos.x, playerPos.y + CONFIG.camHeight, playerPos.z);
     playerContainer.rotation.y = camera.rotation.y;
   }
 
-  if (currentFpsMesh && !isThirdPerson) {
+  if (currentFpsMesh && viewMode === "first") {
     const wM = currentFpsMesh.children[0];
     if (weaponIdx === 1) _fpsTargetVec.set(0.2, -0.2, -0.4);
     else if (weaponIdx === 2) _fpsTargetVec.set(0.22, -0.25, -0.4);
@@ -1650,7 +1889,8 @@ function animate() {
     else if (weaponIdx === 5) {
       if (isSniperAiming) _fpsTargetVec.set(0, -0.18, -0.45);
       else _fpsTargetVec.set(0.18, -0.22, -0.45);
-    } else _fpsTargetVec.set(0.25, -0.15, -0.2);
+    } else if (weaponIdx === 6) _fpsTargetVec.set(0.25, -0.15, -0.2);
+    else _fpsTargetVec.set(0.26, -0.265, -0.47);
 
     wM.position.z = THREE.MathUtils.lerp(wM.position.z, _fpsTargetVec.z, 0.12);
     wM.rotation.x = THREE.MathUtils.lerp(wM.rotation.x, 0, 0.12);
@@ -1659,62 +1899,8 @@ function animate() {
     wM.position.y = THREE.MathUtils.lerp(wM.position.y, _fpsTargetVec.y + sway, 0.1);
   }
 
-  for (let i = bullets.length - 1; i >= 0; i--) {
-    const b = bullets[i];
-    b.userData.prevPos.copy(b.position);
-    b.position.addScaledVector(b.userData.vel, dt);
-    b.userData.life -= dt;
-
-    if (
-      Math.abs(b.position.x) > CONFIG.playAreaHalf + 10 ||
-      Math.abs(b.position.z) > CONFIG.playAreaHalf + 10
-    ) {
-      scene.remove(b);
-      bullets.splice(i, 1);
-      continue;
-    }
-    if (b.userData.type === "explosive" && b.position.y < 0) {
-      createExplosion(b.position, b.userData.aoe);
-      scene.remove(b);
-      bullets.splice(i, 1);
-      continue;
-    }
-
-    let hitTree = false;
-    if (b.position.y < 2.5) {
-      const nearbyTrees = getCellItems(treeGrid, b.position.x, b.position.z);
-      for (let ti = 0; ti < nearbyTrees.length; ti++) {
-        const tree = nearbyTrees[ti];
-        if (!tree.alive) continue;
-        const dx = b.position.x - tree.x;
-        const dz = b.position.z - tree.z;
-        const hitR = tree.radius + 0.2;
-        if (dx * dx + dz * dz < hitR * hitR) {
-          if (b.userData.type === "explosive") {
-            createExplosion(b.position.clone(), b.userData.aoe);
-            tree.hp -= b.userData.damage * 0.5;
-          } else {
-            tree.hp -= b.userData.damage;
-          }
-          if (tree.hp <= 0) {
-            tree.alive = false;
-            tree.respawnTimer = CONFIG.treeRespawnTime + Math.random() * 20;
-            Utils.hideTree(tree);
-          }
-          scene.remove(b);
-          bullets.splice(i, 1);
-          hitTree = true;
-          break;
-        }
-      }
-    }
-    if (hitTree) continue;
-
-    if (b.userData.life <= 0) {
-      scene.remove(b);
-      bullets.splice(i, 1);
-    }
-  }
+  if (isShooting && !inShopZone && controls.isLocked) shoot(dt);
+  updateBullets(dt);
 
   for (let i = explosions.length - 1; i >= 0; i--) {
     const ex = explosions[i];
@@ -1755,8 +1941,10 @@ function animate() {
     debrisMat.opacity = Math.max(0, (1 - t * 0.85) * 0.85);
   }
 
-  spawnZombie();
-  spawnCoin();
+  activeCamera().updateMatrixWorld();
+  labelBounds.length = 0;
+  spawnZombie(dt);
+  spawnCoin(dt);
 
   for (let i = coins.length - 1; i >= 0; i--) {
     const c = coins[i];
@@ -1766,6 +1954,7 @@ function animate() {
     const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
     if (distSq < 2.25) {
       money += CONFIG.coinValue;
+      audio.play("coin");
       updateUI();
       scene.remove(c);
       coins.splice(i, 1);
@@ -1793,29 +1982,27 @@ function animate() {
       }
     }
 
-    if (z.userData.bushDmgCooldown > 0) z.userData.bushDmgCooldown -= dt;
-    const zInThornyBush = isPointInThornyBush(z.position.x, z.position.y, z.position.z);
-    if (zInThornyBush && z.userData.bushDmgCooldown <= 0) {
-      z.userData.hp -= CONFIG.thornyBushDPS;
-      z.userData.bushDmgCooldown = 1.0;
-      if (z.userData.hp <= 0) {
-        killZombie(i);
-        continue;
-      }
-      ensureZombieHpSprite(z);
+    const data = z.userData;
+    if (data.specialType === "fire") scorchNearbyPlants(z, dt);
+    const oldHp = data.hp;
+    const waterSpeed = tickEffects(data, dt, effects.inPool(z.position));
+    if (data.bushDmgCooldown > 0) data.bushDmgCooldown -= dt;
+    const zInThornyBush = !variants[data.specialType]?.thornsImmune &&
+      bushAt(z.position.x, z.position.y, z.position.z)?.isThorny;
+    if (zInThornyBush && data.bushDmgCooldown <= 0) {
+      damageZombie(data, "thorn", CONFIG.thornyBushDPS);
+      data.bushDmgCooldown = 1;
     }
-    const zBushSlow = zInThornyBush ? CONFIG.thornyBushSlowFactor : 1.0;
-
-    z.userData.velocityY -= CONFIG.gravity * dt;
-    z.userData.velocity.multiplyScalar(0.9);
-
-    z.position.addScaledVector(z.userData.velocity, dt);
-    z.position.y += z.userData.velocityY * dt;
-
-    if (z.position.y < 0) {
-      z.position.y = 0;
-      z.userData.velocityY = 0;
+    if (data.hp <= 0) {
+      killZombie(i);
+      continue;
     }
+    if (data.hp < oldHp) worldSound("zombieHurt", z.position);
+    const moveFactor = waterSpeed * (zInThornyBush ? CONFIG.thornyBushSlowFactor : 1);
+    const grounded = data.velocityY <= 0 && z.position.y <= terrain.heightAt(z.position.x, z.position.z) + 0.001;
+    data.velocityY -= CONFIG.gravity * dt;
+    data.velocity.multiplyScalar(0.9 ** (dt * 60));
+    z.position.addScaledVector(data.velocity, dt);
 
     const pushTrees = getCellItems(treeGrid, z.position.x, z.position.z);
     for (let ti = 0; ti < pushTrees.length; ti++) {
@@ -1844,7 +2031,22 @@ function animate() {
     else _zDirToPlayer.set(0, 0, 1);
 
     z.visible = dist < 122;
-    if (z.userData.hpSprite) z.userData.hpSprite.visible = dist < 20;
+    if (dist > 135 && data.specialType !== "wood" && !data.burn && !data.poison && !data.puddle) {
+      removeZombie(z);
+      zombies.splice(i, 1);
+      continue;
+    }
+    updateZombieLabel(z, dist);
+    if (dist < 28) {
+      const level = 1 / (1 + (dist / 9) ** 2);
+      if (data.burn || data.specialType === "fire") burning = Math.max(burning, level);
+      if (data.poison || data.puddle) corrosion = Math.max(corrosion, level);
+      data.growlIn -= dt;
+      if (data.growlIn <= 0) {
+        worldSound("growl", z.position);
+        data.growlIn = 5 + Math.random() * 6;
+      }
+    }
 
     const shopDx = z.position.x - CONFIG.shopPos.x;
     const shopDz = z.position.z - CONFIG.shopPos.z;
@@ -1871,7 +2073,7 @@ function animate() {
         z.position.addScaledVector(_zPushDir, 5 * dt);
       }
     } else {
-      let shouldChase = false;
+      let shouldChase = z.userData.specialType === "wood";
       if (z.userData.isProvoked) {
         if (dist < CONFIG.zombieProvokedRange) shouldChase = true;
         else z.userData.isProvoked = false;
@@ -1925,7 +2127,7 @@ function animate() {
         if (dist > 18 && shouldChase) {
           z.position.addScaledVector(
             _zDirToPlayer,
-            z.userData.speed * zBushSlow * dt,
+            z.userData.speed * moveFactor * dt,
           );
           if (z.visible) {
             z.userData.parts.lLeg.rotation.x = Math.sin(time * 0.015) * 0.7;
@@ -1935,7 +2137,7 @@ function animate() {
         } else if (dist < 12) {
           z.position.addScaledVector(
             _zDirToPlayer,
-            -z.userData.speed * zBushSlow * dt,
+            -z.userData.speed * moveFactor * dt,
           );
           if (z.visible) {
             z.userData.parts.lLeg.rotation.x = Math.sin(time * 0.015) * -0.7;
@@ -1956,9 +2158,7 @@ function animate() {
             z.lookAt(_zLookTarget);
             if (z.userData.attackTimer <= 0) {
               if (!inShopZone) {
-                hp -= z.userData.damage;
-                lastActionTime = time;
-                updateUI();
+                hurtPlayer(z.userData.damage);
                 triggerDamageFlash(0.5);
                 if (z.userData.specialType === "fire") {
                   burnTimer = CONFIG.burnDuration;
@@ -1967,10 +2167,11 @@ function animate() {
                 if (z.userData.specialType === "ice") {
                   slowTimer = CONFIG.slowDuration;
                 }
-                _knockDir.copy(_zDirToPlayer).multiplyScalar(20);
+                _knockDir.copy(_zDirToPlayer).multiplyScalar(data.attackPush);
                 _knockDir.y = 0;
                 playerKnockback.copy(_knockDir);
-                velocityY = 9;
+                velocityY = Math.min(14, 9 * Math.sqrt(data.attackPush / 20));
+                canJump = false;
                 z.userData.attackTimer = CONFIG.zombieAttackCooldown;
               }
             }
@@ -1984,7 +2185,7 @@ function animate() {
               z.userData.parts.rArm.rotation.x = -1.5;
             }
           } else {
-            const chaseStep = z.userData.speed * zBushSlow * dt;
+            const chaseStep = z.userData.speed * moveFactor * dt;
             const nextZX = z.position.x + _zDirToPlayer.x * chaseStep;
             const nextZZ = z.position.z + _zDirToPlayer.z * chaseStep;
             const minZTreePad = 0.35 * z.scale.x;
@@ -1993,13 +2194,15 @@ function animate() {
               z.position.x = nextZX;
               z.position.z = nextZZ;
             } else {
-              const testX = z.position.x + _zDirToPlayer.x * chaseStep;
-              if (!hasNearbyTreeBlock(testX, z.position.z, minZTreePad)) {
-                z.position.x = testX;
-              }
-              const testZ = z.position.z + _zDirToPlayer.z * chaseStep;
-              if (!hasNearbyTreeBlock(z.position.x, testZ, minZTreePad)) {
-                z.position.z = testZ;
+              const side = data.id % 2 ? 1 : -1;
+              for (const sign of [side, -side]) {
+                const x = z.position.x + _zDirToPlayer.z * chaseStep * sign;
+                const zz = z.position.z - _zDirToPlayer.x * chaseStep * sign;
+                if (!hasNearbyTreeBlock(x, zz, minZTreePad)) {
+                  z.position.x = x;
+                  z.position.z = zz;
+                  break;
+                }
               }
             }
 
@@ -2009,7 +2212,7 @@ function animate() {
               const t =
                 time *
                   0.015 *
-                  ((z.userData.speed * zBushSlow) / CONFIG.zombieBaseSpeed) +
+                  ((z.userData.speed * moveFactor) / CONFIG.zombieBaseSpeed) +
                 z.userData.offset;
               z.userData.parts.lLeg.rotation.x = Math.sin(t);
               z.userData.parts.rLeg.rotation.x = Math.sin(t + Math.PI);
@@ -2038,12 +2241,12 @@ function animate() {
             }
           }
           _zPushDir.subVectors(z.userData.wanderTarget, z.position);
-          const distToWander = _zPushDir.length();
           _zPushDir.y = 0;
+          const distToWander = _zPushDir.length();
           if (distToWander > 0.5) {
             const flatLen = _zPushDir.length();
             if (flatLen > 0.0001) _zPushDir.divideScalar(flatLen);
-            const wanderStep = CONFIG.zombieWanderSpeed * zBushSlow * dt;
+            const wanderStep = Math.min(CONFIG.zombieWanderSpeed, data.speed) * moveFactor * dt;
             const wanderNextX = z.position.x + _zPushDir.x * wanderStep;
             const wanderNextZ = z.position.z + _zPushDir.z * wanderStep;
             const minZTreePad = 0.35 * z.scale.x;
@@ -2051,7 +2254,9 @@ function animate() {
               z.position.x = wanderNextX;
               z.position.z = wanderNextZ;
             }
-            z.lookAt(z.userData.wanderTarget);
+            _zLookTarget.copy(z.userData.wanderTarget);
+            _zLookTarget.y = z.position.y;
+            z.lookAt(_zLookTarget);
             if (z.visible) {
               const t = time * 0.008 + z.userData.offset;
               z.userData.parts.lLeg.rotation.x = Math.sin(t) * 0.7;
@@ -2080,64 +2285,16 @@ function animate() {
       CONFIG.playAreaHalf,
     );
 
-    if (bullets.length > 0) {
-      const halfW = 0.55 * z.scale.x;
-      const topY = 2.15 * z.scale.y;
-      _zBox.min.set(z.position.x - halfW, z.position.y, z.position.z - halfW);
-      _zBox.max.set(z.position.x + halfW, z.position.y + topY, z.position.z + halfW);
-
-      for (let j = bullets.length - 1; j >= 0; j--) {
-        const b = bullets[j];
-        if (!b) continue;
-        _bTravel.subVectors(b.position, b.userData.prevPos);
-        const travelLen = _bTravel.length();
-        if (travelLen > 0.0001) {
-          _bDir.copy(_bTravel).divideScalar(travelLen);
-        } else {
-          _bDir.copy(_fallbackDir);
-        }
-        _bRay.set(b.userData.prevPos, _bDir);
-        const boxHit = _bRay.intersectBox(_zBox, _bHit);
-        const bulletHitsBox =
-          boxHit && b.userData.prevPos.distanceTo(_bHit) <= travelLen + 0.15;
-        if (bulletHitsBox || _zBox.containsPoint(b.position)) {
-          if (b.userData.type === "explosive") {
-            createExplosion(b.position, b.userData.aoe);
-            scene.remove(b);
-            bullets.splice(j, 1);
-            continue;
-          }
-
-          const dmg = b.userData.damage * (z.userData.bulletMultiplier ?? 1.0);
-          z.userData.hp -= dmg;
-          z.userData.isProvoked = true;
-
-          const knockbackForce =
-            (b.userData.damage * CONFIG.zombieKnockbackFactor) /
-            (z.scale.x * z.userData.knockbackResist);
-          _knockDir.copy(b.userData.vel).normalize().multiplyScalar(knockbackForce);
-          _knockDir.y = 0;
-          z.userData.velocity.add(_knockDir);
-
-          if (z.position.y <= 0.05) {
-            z.userData.velocityY = Math.min(
-              4.5 / z.userData.knockbackResist,
-              CONFIG.zombieMaxAirVelocityY,
-            );
-          }
-
-          scene.remove(b);
-          bullets.splice(j, 1);
-
-          if (z.userData.hp <= 0) {
-            killZombie(i);
-            break;
-          }
-
-          ensureZombieHpSprite(z);
-          flashZombieHit(z);
-        }
-      }
+    const groundY = terrain.heightAt(z.position.x, z.position.z);
+    z.position.y += data.velocityY * dt;
+    if (grounded || z.position.y <= groundY) {
+      z.position.y = groundY;
+      data.velocityY = 0;
     }
   }
+  effects.update(dt, gameTimeSeconds, zombies);
+  audio.loop("weapon9", flameActive ? 1 : 0);
+  audio.loop("burn", burning);
+  audio.loop("corrosion", corrosion);
+  renderer.render(scene, activeCamera());
 }

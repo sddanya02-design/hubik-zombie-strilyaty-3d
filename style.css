@@ -14,6 +14,12 @@ canvas {
   display: block;
 }
 
+.in-menu #ui-layer,
+.in-menu #headshot,
+.in-menu #hotbar {
+  visibility: hidden;
+}
+
 #damage-overlay {
   position: absolute;
   top: 0;
@@ -80,7 +86,7 @@ canvas {
   left: 0;
   width: 100%;
   height: 100%;
-  background: rgba(0, 0, 0, 0.82);
+  background: linear-gradient(#08181ad9, #040e10b8 50%, #07120fe6);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -110,12 +116,53 @@ canvas {
   margin-bottom: 18px;
   font-weight: bold;
 }
+#pause-settings,
+#start-screen.paused #changelog,
+#start-screen.paused #version-badge {
+  display: none;
+}
+#start-screen.paused #pause-settings {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 20px 24px;
+  width: min(390px, 100%);
+  background: rgba(7, 17, 20, 0.92);
+  border: 1px solid #ffffff38;
+  border-radius: 6px;
+  color: #fff;
+  font-weight: bold;
+}
+#volume-value {
+  color: #67ff87;
+}
+#game-volume {
+  grid-column: 1 / -1;
+  accent-color: #35ed65;
+  width: 100%;
+  height: 26px;
+  cursor: pointer;
+}
+#mute-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+  background: transparent;
+  color: #b7d9e0;
+  font: 14px "Courier New", monospace;
+  border: 0;
+  cursor: pointer;
+}
+#mute-button:hover {
+  color: #fff;
+}
 #changelog {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(7, 17, 20, 0.8);
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 6px;
   padding: 14px 20px;
-  max-width: 520px;
+  max-width: 570px;
   color: rgba(255, 255, 255, 0.82);
   font-size: 13px;
   line-height: 1.7;
@@ -138,8 +185,50 @@ canvas {
 #changelog b {
   color: #fff;
 }
+#changelog .acid { color: #b4ff35; }
+#changelog .water { color: #52dbff; }
+#changelog .flame { color: #ff984f; }
+#changelog li:nth-child(4) {
+  border-top: 1px solid #ffffff30;
+  margin-top: 10px;
+  padding-top: 10px;
+}
+.shop-item-name small {
+  display: block;
+  margin-top: 4px;
+  letter-spacing: 0;
+  color: #c3d2d8;
+  font-weight: normal;
+  line-height: 1.3;
+}
+#trees { color: #b5d78f; }
+#trees.awake { color: #ffb456; }
+#shop-menu .medkit {
+  grid-template-columns: 1fr auto;
+  border-color: #51ec9a60;
+  background: #153e2e70;
+  color: #7effaf;
+}
+#headshot {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  transform: translate(-50%, 6px);
+  font: italic 900 clamp(19px, 2.2vw, 32px) Arial, sans-serif;
+  color: #ffdc61;
+  text-shadow: 0 2px 0 #682817, 0 1px 6px #170c01;
+  pointer-events: none;
+  z-index: 95;
+  opacity: 0;
+  transition: opacity 140ms, transform 120ms;
+}
+#headshot.visible {
+  transform: translate(-50%, 0);
+  opacity: 1;
+}
 
 .btn {
+  background: transparent;
   color: #fff;
   font-size: 20px;
   padding: 14px 40px;
@@ -184,7 +273,7 @@ canvas {
 
 #ammo-wrap {
   position: absolute;
-  bottom: 88px;
+  bottom: 100px;
   right: 20px;
   display: flex;
   flex-direction: column;
@@ -247,13 +336,13 @@ canvas {
 
 .controls-hint {
   position: absolute;
-  bottom: 110px;
+  bottom: 106px;
   left: 50%;
   transform: translateX(-50%);
   background: rgba(0, 0, 0, 0.55);
   padding: 5px 14px;
   border-radius: 3px;
-  color: rgba(255, 255, 255, 0.5);
+  color: rgba(255, 255, 255, 0.78);
   font-size: 11px;
   white-space: nowrap;
   letter-spacing: 0.3px;
@@ -308,7 +397,7 @@ canvas {
 }
 .hotbar-cell {
   position: relative;
-  width: 58px;
+  width: clamp(42px, 9.8vw, 70px);
   height: 64px;
   background: rgba(40, 40, 40, 0.8);
   border: 2px solid rgba(255, 255, 255, 0.12);
@@ -352,31 +441,32 @@ canvas {
   text-shadow: 1px 1px 2px #000;
 }
 .hotbar-icon {
-  width: 44px;
-  height: 36px;
-  margin-top: 6px;
+  width: 100%;
+  height: 54px;
+  margin-bottom: 14px;
+  flex-shrink: 0;
   background-size: contain;
   background-repeat: no-repeat;
   background-position: center;
   opacity: 0.3;
-  filter: grayscale(0.5);
+  filter: grayscale(1) brightness(1.6);
   transition: opacity 0.2s;
 }
 .hotbar-cell.owned .hotbar-icon {
   opacity: 1;
-  filter: none;
+  filter: brightness(1.55) drop-shadow(0 1px 1px black);
 }
 .hotbar-name {
   position: absolute;
   bottom: 12px;
-  font-size: 7px;
+  font-size: 9px;
   color: rgba(255, 255, 255, 0.45);
   text-transform: uppercase;
   letter-spacing: 0.3px;
   font-family: "Courier New", monospace;
   white-space: nowrap;
   overflow: hidden;
-  max-width: 56px;
+  max-width: 100%;
   text-align: center;
 }
 .hotbar-cell.active .hotbar-name {
@@ -385,7 +475,7 @@ canvas {
 .hotbar-ammo {
   position: absolute;
   bottom: 2px;
-  font-size: 8px;
+  font-size: 10px;
   color: rgba(255, 200, 80, 0.85);
   font-family: "Courier New", monospace;
   text-align: center;
@@ -418,4 +508,19 @@ canvas {
 #fps-counter.fps-low {
   color: #f44;
   border-color: rgba(255, 68, 68, 0.45);
+}
+
+@media (max-width: 1360px) {
+  #ammo-wrap { bottom: 134px; }
+}
+@media (max-width: 1040px) {
+  #fps-counter { top: 58px; right: 10px; }
+  #info { font-size: 12px; padding: 7px; }
+  .controls-hint { white-space: normal; text-align: center; width: 95%; }
+  #ammo-wrap { bottom: 152px; }
+  #start-screen h1 { font-size: 5vw; text-align: center; }
+}
+@media (max-height: 580px) {
+  #start-screen { justify-content: flex-start; }
+  .controls-hint { display: none; }
 }
