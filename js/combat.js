@@ -1,4 +1,4 @@
-export const ACID = { splash: 4.5, radius: 3, life: 7, poison: 4, linger: 2, dps: 9 };
+export const ACID = { splash: 4.5, radius: 2.6, life: 6, poison: 3.5, linger: 2, dps: 9 };
 export const BURN = { duration: 3, dps: 10 };
 export const WOOD_THRESHOLD = 10;
 
@@ -104,14 +104,14 @@ export function damageZombie(data, source, amount) {
   return damage;
 }
 
-export function directHit(data, source, amount, headshot = false) {
+export function directHit(data, source, amount, headshot = false, duration = 1) {
   const type = data.specialType;
   const v = variants[type];
   if (v?.damage[source] === 0 && impulseFactor(data, source) === 0) return 0;
   data.isProvoked = true;
-  if (source === "water" && type === "iron") data.slow = 1.5;
-  if (source === "acid") data.poison = ACID.poison;
-  if (source === "flame" && !v?.burnImmune) data.burn = v?.burnDuration ?? BURN.duration;
+  if (source === "water" && type === "iron") data.slow = 1.5 * duration;
+  if (source === "acid") data.poison = ACID.poison * duration;
+  if (source === "flame" && !v?.burnImmune) data.burn = (v?.burnDuration ?? BURN.duration) * duration;
   return damageZombie(data, source, amount * (headshot ? 1.25 : 1));
 }
 
@@ -120,15 +120,15 @@ export function impulseFactor(data, source) {
   return (variants[data.specialType]?.impulse?.[source] ?? 1) / data.knockbackResist;
 }
 
-export function tickEffects(data, dt, inPuddle) {
+export function tickEffects(data, dt, inPuddle, duration = 1, damage = 1) {
   if (inPuddle) {
-    data.puddle = ACID.linger;
+    data.puddle = ACID.linger * duration;
     data.isProvoked = true;
   }
   const acidTime = Math.min(dt, Math.max(data.poison, data.puddle));
   const burnTime = Math.min(dt, data.burn);
-  damageZombie(data, "acid", acidTime * ACID.dps);
-  damageZombie(data, "flame", burnTime * BURN.dps);
+  damageZombie(data, "acid", acidTime * ACID.dps * damage);
+  damageZombie(data, "flame", burnTime * BURN.dps * damage);
   if (!inPuddle) data.puddle = Math.max(0, data.puddle - dt);
   data.poison = Math.max(0, data.poison - dt);
   data.burn = Math.max(0, data.burn - dt);

@@ -6,8 +6,17 @@ import { ACID, WOOD_THRESHOLD, chooseType, variants, zombieName, shotDamage, new
 import { createEffects } from "./effects.js";
 import { shopHit, traceShot } from "./trace.js";
 import { GameAudio } from "./audio.js";
+import {
+  newProgress, playerStats, scaledWhole, grantKillXP, offerUpgrades, rerollUpgrades, takeUpgrade,
+  zombieSpeedFactor, zombieDamageFactor, zombieGrowth, scaleZombie,
+} from "./progression.js";
+import { createUpgradeUI } from "./upgrades.js";
 
 const audio = new GameAudio();
+let progress = newProgress();
+let stats = playerStats(progress.ranks);
+let upgradeUI;
+let choosing = false;
 const STEP_SPACING = 4.5;
 let stepDistance = STEP_SPACING / 2;
 let stepSide = 1;
@@ -251,10 +260,44 @@ function worldSound(key, pos) {
 }
 
 function hurtPlayer(amount) {
-  hp = Math.max(0, hp - amount);
-  audio.play("hurt");
+  hp = Math.max(0, hp - amount * stats.armor);
+  if (hp > 0) audio.play("hurt");
   lastActionTime = performance.now();
   updateUI();
+}
+
+function showUpgrades() {
+  choosing = true;
+  isShooting = false;
+  audio.stopLoops();
+  offerUpgrades(progress);
+  if (controls.isLocked) controls.unlock();
+  document.body.classList.add("choosing");
+  upgradeUI.show(progress);
+}
+
+function applyUpgrade(key) {
+  if (!choosing || !takeUpgrade(progress, key)) return;
+  const previous = stats;
+  stats = playerStats(progress.ranks);
+  hp += stats.health - previous.health;
+  if (key === "magazine" && progress.level === 1) initAmmo();
+  if (isReloading) {
+    reloadTimer *= previous.reload / stats.reload;
+    reloadDuration = weapons[weaponIdx].reloadTime / stats.reload;
+  }
+  upgradeUI.update(progress);
+  updateUI();
+  if (progress.pending) {
+    upgradeUI.show(progress);
+    return;
+  }
+  choosing = false;
+  upgradeUI.hide();
+  document.body.classList.remove("choosing");
+  lastTime = performance.now();
+  if (isShopOpen) updateShopButtons();
+  else controls.lock();
 }
 
 init();
@@ -478,20 +521,22 @@ function init() {
   startScreen.addEventListener("click", (event) => {
     if (startScreen.classList.contains("paused") && !event.target.closest(".btn")) return;
     audio.unlock();
-    if (!isGameOver) controls.lock();
+    if (isGameOver || choosing) return;
+    if (progress.pending) showUpgrades();
+    else controls.lock();
   });
   restartBtn.addEventListener("click", () => {
     audio.unlock();
     resetGame();
     gameOverScreen.style.display = "none";
-    controls.lock();
+    showUpgrades();
   });
   closeShopBtn.addEventListener("click", () => {
     closeShop();
   });
 
   controls.addEventListener("lock", () => {
-    document.body.classList.remove("in-menu");
+    document.body.classList.remove("in-menu", "shopping");
     startScreen.style.display = "none";
     gameOverScreen.style.display = "none";
     shopMenu.style.display = "none";
@@ -502,8 +547,10 @@ function init() {
     audio.stopLoops();
     moveForward = moveBackward = moveLeft = moveRight = false;
     if (isSniperAiming) toggleSniperScope();
+    if (choosing) return;
     if (inShopZone && !isGameOver) {
       isShopOpen = true;
+      document.body.classList.add("shopping");
       shopMenu.style.display = "flex";
     } else if (hp > 0 && !isGameOver) {
       startScreen.classList.add("paused");
@@ -519,6 +566,11 @@ function init() {
 
     if (e.code === "KeyM" && !e.repeat) {
       toggleSound();
+      return;
+    }
+    if (choosing) {
+      if (!e.repeat && /^Digit[123]$/.test(e.code)) applyUpgrade(progress.choices[Number(e.code.slice(-1)) - 1]);
+      else if (!e.repeat && e.code === "KeyR") upgradeUI.reroll();
       return;
     }
     if (isShopOpen && e.code === "Escape") {
@@ -591,12 +643,12 @@ function init() {
   });
 
   document.addEventListener("mousedown", (e) => {
-    if (e.button === 0 && controls.isLocked) isShooting = true;
+    if (e.button === 0 && controls.isLocked && !choosing) isShooting = true;
   });
   document.addEventListener("mouseup", () => (isShooting = false));
 
   document.addEventListener("wheel", (e) => {
-    if (isGameOver || !controls.isLocked || isSniperAiming) return;
+    if (isGameOver || choosing || !controls.isLocked || isSniperAiming) return;
     const dir = e.deltaY > 0 ? 1 : -1;
     let newIdx = weaponIdx + dir;
     if (newIdx < 1) newIdx = WEAPON_COUNT;
@@ -693,6 +745,10 @@ function init() {
   buildShopUI();
   initHotbarRenderer();
   buildHotbar();
+  upgradeUI = createUpgradeUI(hotbarRenderer, applyUpgrade, () => {
+    if (choosing && rerollUpgrades(progress)) upgradeUI.show(progress);
+  });
+  upgradeUI.update(progress);
   updateHotbarAmmo();
 
   lastActionTime = performance.now();
@@ -713,6 +769,7 @@ function init() {
           ammoMag,
           ammoReserve,
           onWeaponsGranted: () => {
+            for (const id of ownedWeapons) ammoMag[id] = magazineSize(weapons[id]);
             isReloading = false;
             reloadTimer = 0;
             if (uiEls.reloadWrap) uiEls.reloadWrap.style.display = "none";
@@ -777,13 +834,13 @@ function buildShopUI() {
 }
 
 function updateMedkitButton() {
-  uiEls.medkit.disabled = hp >= 100 || hp <= 0 || money < CONFIG.medkitPrice;
-  uiEls.medkit.textContent = hp >= 100 ? "Здоров’я повне" : "$" + CONFIG.medkitPrice;
+  uiEls.medkit.disabled = hp >= stats.health || hp <= 0 || money < CONFIG.medkitPrice;
+  uiEls.medkit.textContent = hp >= stats.health ? "Здоров’я повне" : "$" + CONFIG.medkitPrice;
 }
 
 function buyMedkit() {
-  if (!inShopZone || hp <= 0 || hp >= 100 || money < CONFIG.medkitPrice) return;
-  hp = Math.min(100, hp + CONFIG.medkitHeal);
+  if (!inShopZone || hp <= 0 || hp >= stats.health || money < CONFIG.medkitPrice) return;
+  hp = Math.min(stats.health, hp + CONFIG.medkitHeal);
   money -= CONFIG.medkitPrice;
   audio.play("purchase");
   updateUI();
@@ -817,7 +874,7 @@ function buyWeapon(id) {
     money -= weapons[id].price;
     ownedWeapons.push(id);
     audio.play("purchase");
-    ammoMag[id] = weapons[id].magSize;
+    ammoMag[id] = magazineSize(weapons[id]);
     ammoReserve[id] = 0;
     updateUI();
     updateShopButtons();
@@ -869,7 +926,10 @@ function closeShop() {
 }
 
 function resetGame() {
-  hp = 100;
+  progress = newProgress();
+  stats = playerStats(progress.ranks);
+  upgradeUI.update(progress);
+  hp = stats.health;
   score = 0;
   money = 0;
   ownedWeapons = [1];
@@ -1051,10 +1111,10 @@ function spawnZombie(dt = 1 / 60) {
   const isFast = !specialType && Math.random() < 0.2 * mutationChance;
   const isStrong = !specialType && Math.random() < 0.2 * mutationChance;
 
-  let zHp = 50 + 50 * diff;
+  let zHp = 50 + 50 * CONFIG.difficultyMin;
   let zSpeed = CONFIG.zombieBaseSpeed * (0.6 + 0.4 * diff);
   let zScale = 1.0;
-  let zDamage = 4 + 4 * diff;
+  let zDamage = 4 + 4 * CONFIG.difficultyMin;
   let zReward = CONFIG.zombieBaseReward;
   let zColor = 0x558855;
   let zResist = 1.0;
@@ -1108,9 +1168,9 @@ function spawnZombie(dt = 1 / 60) {
     else if (specialType === "ice") zData = Utils.createIceZombieModel();
     else zData = Utils.createVariantModel(specialType);
   } else if (specialType === "sanya") {
-    zHp = 80 + 20 * diff;
+    zHp = 80 + 20 * CONFIG.difficultyMin;
     zSpeed = CONFIG.zombieBaseSpeed * 0.9;
-    zDamage = 2;
+    zDamage = 8;
     zReward = 45;
     zScoreBonus = 30;
     zData = Utils.createSanyaZombieModel();
@@ -1119,7 +1179,8 @@ function spawnZombie(dt = 1 / 60) {
   }
 
   zHp *= 0.9 + Math.random() * 0.2;
-  zSpeed *= 0.9 + Math.random() * 0.2;
+  const speedFactor = zombieSpeedFactor(specialType);
+  zSpeed *= (0.9 + Math.random() * 0.2) * speedFactor;
   const mesh = zData.mesh;
 
   mesh.scale.set(zScale, zScale, zScale);
@@ -1161,10 +1222,13 @@ function spawnZombie(dt = 1 / 60) {
   mesh.userData = {
     hp: zHp,
     maxHp: zHp,
+    baseHp: zHp,
+    baseDamage: zDamage,
     speed: zSpeed,
+    wanderSpeed: Math.min(CONFIG.zombieWanderSpeed * speedFactor, zSpeed),
     damage: zDamage,
     name: zombieName(specialType, { isStrong, isFast, isTank }),
-    growlIn: 1 + Math.random() * 5,
+    warned: false,
     reward: Math.round(zReward * Math.max(0.5, diff) * CONFIG.zombieRewardMultiplier),
     scoreBonus: Math.floor(zScoreBonus * (0.5 + 0.5 * diff)),
     parts: zData.parts,
@@ -1185,6 +1249,7 @@ function spawnZombie(dt = 1 / 60) {
     detailMeshes: zData.detailMeshes,
     hitFlashTimer: 0,
   };
+  scaleZombie(mesh.userData, zombieGrowth(gameTimeSeconds));
   scene.add(mesh);
   zombies.push(mesh);
 }
@@ -1199,6 +1264,12 @@ function removeZombie(z) {
   scene.remove(z);
 }
 
+function earnMoney(base) {
+  const reward = scaledWhole(base, stats.money);
+  money += reward;
+  return reward;
+}
+
 function killZombie(index) {
   const z = zombies[index];
   if (!z) return;
@@ -1206,7 +1277,9 @@ function killZombie(index) {
   removeZombie(z);
   zombies.splice(index, 1);
   score += z.userData.scoreBonus || 1;
-  money += z.userData.reward;
+  const reward = earnMoney(z.userData.reward);
+  grantKillXP(progress, reward);
+  upgradeUI.update(progress);
   updateUI();
 }
 
@@ -1248,10 +1321,14 @@ function createExplosion(pos, radius, pierced, headTarget = null) {
   }
 }
 
+function magazineSize(weapon) {
+  return scaledWhole(weapon.magSize, stats.magazine);
+}
+
 function initAmmo() {
   for (let i = 1; i <= WEAPON_COUNT; i++) {
     const w = weapons[i];
-    ammoMag[i] = w.magSize === Infinity ? Infinity : w.magSize;
+    ammoMag[i] = magazineSize(w);
     ammoReserve[i] = 0;
   }
 }
@@ -1260,10 +1337,10 @@ function startReload() {
   const w = weapons[weaponIdx];
   if (w.magSize === Infinity) return;
   if (weaponIdx !== 1 && ammoReserve[weaponIdx] <= 0) return;
-  if (ammoMag[weaponIdx] >= w.magSize) return;
+  if (ammoMag[weaponIdx] >= magazineSize(w)) return;
   isReloading = true;
   reloadTimer = 0;
-  reloadDuration = w.reloadTime;
+  reloadDuration = w.reloadTime / stats.reload;
   document.getElementById("reload-wrap").style.display = "flex";
   document.getElementById("reload-bar").style.width = "0%";
   document
@@ -1273,7 +1350,7 @@ function startReload() {
 
 function finishReload() {
   const w = weapons[weaponIdx];
-  const needed = w.magSize - ammoMag[weaponIdx];
+  const needed = magazineSize(w) - ammoMag[weaponIdx];
   const taken =
     weaponIdx === 1 ? needed : Math.min(needed, ammoReserve[weaponIdx]);
   ammoMag[weaponIdx] += taken;
@@ -1337,7 +1414,7 @@ function restorePlant(plant) {
 
 function damagePlant(plant, amount, byPlayer = true) {
   if (!plant.alive) return;
-  plant.hp -= amount;
+  plant.hp -= byPlayer ? amount * stats.damage : amount;
   if (plant.hp > 0) {
     if (plant.hpSprite && Math.ceil(plant.hp) !== plant.shownHp) {
       plant.shownHp = Math.ceil(plant.hp);
@@ -1367,7 +1444,7 @@ function scorchNearbyPlants(z, dt) {
 
 function hitZombie(z, type, amount, dir, headshot = false) {
   const data = z.userData;
-  const dealt = directHit(data, type, amount, headshot);
+  const dealt = directHit(data, type, amount * stats.damage, headshot, stats.duration);
   if (headshot && dealt > 0) {
     headshotTimer = 0.65;
     uiEls.headshot.classList.add("visible");
@@ -1399,7 +1476,7 @@ function splashAcid(pos) {
   for (const z of zombies) {
     const dy = Math.max(0, z.position.y - pos.y, pos.y - z.position.y - 2.15 * z.scale.y);
     if ((z.position.x - pos.x) ** 2 + dy ** 2 + (z.position.z - pos.z) ** 2 <= ACID.splash ** 2) {
-      z.userData.poison = ACID.poison;
+      z.userData.poison = ACID.poison * stats.duration;
       z.userData.isProvoked = true;
     }
   }
@@ -1459,10 +1536,10 @@ function shoot(dt) {
     return;
   }
   const now = performance.now();
-  if (now - lastShot < w.delay) return;
+  if (now - lastShot < w.delay * stats.delay) return;
   lastShot = lastActionTime = now;
   aimWeapon();
-  dodgeShot(_muzzlePos, _shotDir, w.range ?? w.speed * 3);
+  dodgeShot(_muzzlePos, _shotDir, w.range ?? w.speed * stats.velocity * 3);
   if (w.type === "flame") {
     fireStream(w, dt);
   } else {
@@ -1503,7 +1580,7 @@ function updateBullets(dt) {
   for (let i = bullets.length - 1; i >= 0; i--) {
     const b = bullets[i];
     const { dir, weapon: w, pierced } = b.userData;
-    const distance = w.speed * dt;
+    const distance = w.speed * stats.velocity * dt;
     const hit = traceShot(b.position, dir, distance, terrain, plants, zombies, pierced, CONFIG);
     for (const pass of hit.wind) {
       pierced.add(pass.zombie.userData.id);
@@ -1545,7 +1622,7 @@ function updateUI() {
     uiEls.weapon.style.color =
       "#" + weapons[weaponIdx].color.toString(16).padStart(6, "0");
   }
-  if (uiEls.hp) uiEls.hp.innerText = Math.ceil(hp);
+  if (uiEls.hp) uiEls.hp.innerText = Math.ceil(hp) + "/" + stats.health;
   if (uiEls.score) uiEls.score.innerText = score;
   if (uiEls.trees) {
     uiEls.trees.textContent = treesDestroyed < WOOD_THRESHOLD
@@ -1577,6 +1654,7 @@ function animate() {
 
   updateFpsCounter(time);
 
+  if (choosing) return;
   if (!controls.isLocked && !inShopZone) {
     renderer.render(scene, activeCamera());
     return;
@@ -1605,10 +1683,10 @@ function animate() {
     }
   }
 
-  if (!inShopZone && hp < 100 && time - lastActionTime > 2000) {
+  if (!inShopZone && hp < stats.health && time - lastActionTime > 2000) {
     regenAccumulator += dt;
     if (regenAccumulator >= 1.0) {
-      hp = Math.min(100, hp + 1);
+      hp = Math.min(stats.health, hp + 1);
       regenAccumulator = 0;
       updateUI();
     }
@@ -1642,7 +1720,7 @@ function animate() {
     burnTimer -= dt;
     burnDmgAccum += dt;
     if (burnDmgAccum >= 1.0) {
-      hurtPlayer(CONFIG.burnDPS);
+      hurtPlayer(CONFIG.burnDPS * zombieDamageFactor(zombieGrowth(gameTimeSeconds)));
       burnDmgAccum -= 1.0;
     }
     if (burnOverlay) {
@@ -1689,7 +1767,7 @@ function animate() {
   if (playerInThornyBush) {
     speedMult *= CONFIG.thornyBushSlowFactor;
   }
-  effectiveSpeed = CONFIG.speed * speedMult;
+  effectiveSpeed = CONFIG.speed * speedMult * stats.speed;
 
   for (let i = sanyaBullets.length - 1; i >= 0; i--) {
     const sb = sanyaBullets[i];
@@ -1953,7 +2031,7 @@ function animate() {
     const cdz = c.position.z - playerPos.z;
     const distSq = cdx * cdx + cdy * cdy + cdz * cdz;
     if (distSq < 2.25) {
-      money += CONFIG.coinValue;
+      earnMoney(CONFIG.coinValue);
       audio.play("coin");
       updateUI();
       scene.remove(c);
@@ -1964,6 +2042,9 @@ function animate() {
     }
   }
 
+  const growth = zombieGrowth(gameTimeSeconds);
+  let nearest = null;
+  let nearestDistance = 30;
   for (let i = zombies.length - 1; i >= 0; i--) {
     const z = zombies[i];
     if (!z) continue;
@@ -1984,8 +2065,9 @@ function animate() {
 
     const data = z.userData;
     if (data.specialType === "fire") scorchNearbyPlants(z, dt);
+    scaleZombie(data, growth);
     const oldHp = data.hp;
-    const waterSpeed = tickEffects(data, dt, effects.inPool(z.position));
+    const waterSpeed = tickEffects(data, dt, effects.inPool(z.position), stats.duration, stats.damage);
     if (data.bushDmgCooldown > 0) data.bushDmgCooldown -= dt;
     const zInThornyBush = !variants[data.specialType]?.thornsImmune &&
       bushAt(z.position.x, z.position.y, z.position.z)?.isThorny;
@@ -2041,10 +2123,16 @@ function animate() {
       const level = 1 / (1 + (dist / 9) ** 2);
       if (data.burn || data.specialType === "fire") burning = Math.max(burning, level);
       if (data.poison || data.puddle) corrosion = Math.max(corrosion, level);
-      data.growlIn -= dt;
-      if (data.growlIn <= 0) {
-        worldSound("growl", z.position);
-        data.growlIn = 5 + Math.random() * 6;
+    }
+    if (!inShopZone) {
+      if (dist < nearestDistance) {
+        nearest = z;
+        nearestDistance = dist;
+      }
+      if (dist > 18) data.warned = false;
+      if (!data.warned && dist < 14) {
+        data.warned = true;
+        data.attackTimer = Math.max(data.attackTimer, 0.45);
       }
     }
 
@@ -2114,7 +2202,7 @@ function animate() {
           sbGroup.userData = {
             vel: sbDir.multiplyScalar(18),
             life: 3.5,
-            damage: 8,
+            damage: data.damage,
           };
           scene.add(sbGroup);
           sanyaBullets.push(sbGroup);
@@ -2246,7 +2334,7 @@ function animate() {
           if (distToWander > 0.5) {
             const flatLen = _zPushDir.length();
             if (flatLen > 0.0001) _zPushDir.divideScalar(flatLen);
-            const wanderStep = Math.min(CONFIG.zombieWanderSpeed, data.speed) * moveFactor * dt;
+            const wanderStep = data.wanderSpeed * moveFactor * dt;
             const wanderNextX = z.position.x + _zPushDir.x * wanderStep;
             const wanderNextZ = z.position.z + _zPushDir.z * wanderStep;
             const minZTreePad = 0.35 * z.scale.x;
@@ -2292,9 +2380,16 @@ function animate() {
       data.velocityY = 0;
     }
   }
+  let pan = 0;
+  if (nearest) {
+    _audioRight.set(1, 0, 0).applyQuaternion(activeCamera().quaternion);
+    pan = _audioOffset.subVectors(nearest.position, playerPos).dot(_audioRight) / Math.max(3, nearestDistance);
+  }
+  audio.updateGrowl(dt, nearestDistance, pan);
   effects.update(dt, gameTimeSeconds, zombies);
   audio.loop("weapon9", flameActive ? 1 : 0);
   audio.loop("burn", burning);
   audio.loop("corrosion", corrosion);
+  if (progress.pending && hp > 0) showUpgrades();
   renderer.render(scene, activeCamera());
 }

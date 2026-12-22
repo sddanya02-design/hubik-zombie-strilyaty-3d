@@ -4,9 +4,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="description" content="Губік Зомбі Стріляти 3D — браузерна 3D гра про виживання проти зомбі" />
-  <title>Губік Зомбі Стріляти 3D · v2.2.0</title>
+  <title>Губік Зомбі Стріляти 3D · v2.3.0</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23091918' rx='6'/%3E%3Cg stroke='%23b4ff35' stroke-width='3' fill='none'%3E%3Ccircle cx='16' cy='16' r='10'/%3E%3Cpath d='M16 2v9m0 10v9M2 16h9m10 0h9'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
+  <link rel="preload" href="./audio/voices-and-tree.wav" as="fetch" crossorigin />
+  <link rel="preload" href="./audio/fire.wav" as="fetch" crossorigin />
   <style>
     #shop-menu {
       position: absolute;
@@ -266,7 +268,7 @@
   <div id="shop-menu">
     <h2>⚔ Магазин ⚔</h2>
     <div class="shop-item medkit">
-      <span class="shop-item-name">✚ Аптечка <small>Миттєво відновлює 25 HP, максимум 100 HP.</small></span>
+      <span class="shop-item-name">✚ Аптечка <small>Миттєво відновлює до 25 HP.</small></span>
       <button class="shop-btn" id="buy-medkit" disabled>$250</button>
     </div>
     <div id="shop-items"></div>
@@ -275,19 +277,19 @@
 
   <div id="start-screen">
     <h1 style="color:#0f0">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
-    <div id="version-badge">v2.2.0</div>
+    <div id="version-badge">v2.3.0</div>
 
     <div id="changelog">
-      <div class="cl-title">ЩО НОВОГО У v2.2.0</div>
+      <div class="cl-title">ЩО НОВОГО У v2.3.0</div>
       <ul>
-        <li><b class="acid">7 · ACID CANNON</b> отруює групу й залишає калюжу.</li>
-        <li><b class="water">8 · WATER CANNON</b> відкидає ворогів і сповільнює залізних.</li>
-        <li><b class="flame">9 · FLAMETHROWER</b> тримай ЛКМ для безперервного струменя.</li>
-        <li><b>Влучання в голову</b> додає 25% шкоди. SNIPER б’є сильніше здалеку. Над ворогами зблизька видно ім’я, мутації та HP.</li>
-        <li><b>Металеві зомбі</b> з’являються через 4–6 хвилин. Проти алюмінію та заліза бери ACID CANNON, проти вольфраму — BAZOOKA.</li>
-        <li><b>Вітряні</b> ухиляються й пропускають снаряди наскрізь. Знищиш 10 дерев — <b>дерев’яні</b> вистежать тебе будь-де.</li>
-        <li><b>Магазин</b> захищає від пострілів. Аптечка дає 25 HP за $250.</li>
-        <li><b>C</b> перемикає три ракурси камери. <b>M</b> вмикає або вимикає звук.</li>
+        <li><b class="acid">30 рівнів</b> · Першу прокачку обираєш до бою. За кожен $1 від убивства зомбі отримуєш 0,4 XP без бонусів.</li>
+        <li><b>11 прокачок по 5 рангів</b> · Обери одну з трьох карток мишею або клавішами 1–3. Натисни R, щоб змінити варіанти один раз за гру.</li>
+        <li><b>Панель гравця</b> · Видно рівень, шкалу XP та всі бонуси.</li>
+        <li><b class="flame">З 07:00 до 22:00</b> максимальне здоров’я зомбі поступово зростає на 150%, а шкода — на 75%.</li>
+        <li><b class="water">Звуки</b> · Ричання попереджає про наближення зомбі. Оновлено звуки горіння, стрибків, ударів, смерті й ламання дерев.</li>
+        <li><b>Рух</b> · Гравець і зомбі рухаються на 20% повільніше. Винятки — кам’яні, залізні й вольфрамові зомбі.</li>
+        <li><b>Магазин</b> · Оновлено ціни на боєприпаси. Тепер за одну покупку отримуєш 12 набоїв для SHOTGUN, 6 ракет або 250 одиниць пального.</li>
+        <li><b>Кислота</b> · Калюжа радіусом 2,6 м зникає через 6 с. Базова тривалість отруєння — 3,5 с.</li>
       </ul>
     </div>
 
@@ -300,6 +302,16 @@
     <button type="button" class="btn" style="margin-top:18px">ПОЧАТИ ГРУ</button>
   </div>
 
+  <section id="level-up" role="dialog" aria-modal="true" aria-labelledby="upgrade-title" hidden>
+    <div class="level-content">
+      <div id="upgrade-level"></div>
+      <h2 id="upgrade-title">Обери прокачку</h2>
+      <div id="upgrade-cards"></div>
+      <button type="button" id="reroll"></button>
+      <p>Змінити вибір можна один раз за гру</p>
+    </div>
+  </section>
+
   <div id="game-over">
     <h1>ВАС З'ЇЛИ!</h1>
     <p style="font-size:24px;margin-bottom:30px">
@@ -310,13 +322,21 @@
 
   <div id="headshot">Headshot!</div>
   <div id="ui-layer">
-    <div id="info">
-      HP: <span id="hp" style="color:#f44">100</span> &nbsp;|&nbsp;
-      <span id="money" style="color:#0f0">0</span> &nbsp;|&nbsp;
-      <span id="score" style="color:#fd0">0</span> <span style="color:#aaa">pts</span> &nbsp;|&nbsp;
-      <span id="weapon" style="color:#0ff">GLOCK 17</span> &nbsp;|&nbsp;
-      ⏱ <span id="game-timer" style="color:#aaffaa">00:00</span>
-      &nbsp;|&nbsp; <span id="trees">Дерева 0/10</span>
+    <div id="hud-top">
+      <div id="info">
+        HP: <span id="hp" style="color:#f44">100/100</span> &nbsp;|&nbsp;
+        <span id="money" style="color:#0f0">0</span> &nbsp;|&nbsp;
+        <span id="score" style="color:#fd0">0</span> <span style="color:#aaa">pts</span> &nbsp;|&nbsp;
+        <span id="weapon" style="color:#0ff">GLOCK 17</span> &nbsp;|&nbsp;
+        ⏱ <span id="game-timer" style="color:#aaffaa">00:00</span>
+        &nbsp;|&nbsp; <span id="trees">Дерева 0/10</span>
+      </div>
+      <div id="progress-hud">
+        <span id="level"></span>
+        <progress id="xp-bar" aria-label="Досвід до наступного рівня"></progress>
+        <span id="xp-text"></span>
+      </div>
+      <div id="bonuses" aria-label="Отримані бонуси"></div>
     </div>
 
     <div id="ammo-wrap">

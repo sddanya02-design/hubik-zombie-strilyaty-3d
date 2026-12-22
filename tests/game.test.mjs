@@ -65,7 +65,7 @@ test("puddle refreshes contact and lingers two seconds, independently of splash"
   z.poison = ACID.poison;
   tickEffects(z, 1, true);
   tickEffects(z, 5, false);
-  assert.ok(Math.abs(1000 - z.hp - ACID.dps * 11) < 1e-7);
+  assert.ok(Math.abs(1000 - z.hp - ACID.dps * (7 + ACID.poison)) < 1e-7);
 });
 
 test("wood regenerates only after damage stops and never above maximum health", () => {

@@ -1,5 +1,13 @@
 const RATE = 32000;
-const GRASS_STEPS = 6;
+const recordings = {
+  growl: [3, 1.25],
+  zombieDeath: [2, 1.55],
+  zombieHurt: [2, 0.4],
+  hurt: [2, 0.4],
+  death: [1, 1.25],
+  jump: [2, 0.45],
+  tree: [1, 1.5],
+};
 const TAU = Math.PI * 2;
 
 function synth(seconds, build) {
@@ -31,20 +39,7 @@ function synth(seconds, build) {
       return top - bottom;
     }, attack);
   }
-  function voice(pitch, end, volume) {
-    let phase = 0, roughness = 0;
-    layer(0, seconds, volume, 0.8, (t, u) => {
-      roughness += (Math.random() - 0.5 - roughness) * 0.03;
-      const hz = (pitch + (end - pitch) * u) * (1 + roughness + 0.05 * Math.sin(41 * t));
-      phase += TAU * hz / RATE;
-      const pulse = phase + 0.7 * Math.sin(phase * 0.51);
-      const throat = Math.sin(pulse) + 0.6 * Math.sin(pulse * 2) + 0.45 * Math.sin(pulse * 4);
-      const mouth = 0.34 * Math.sin(pulse * 6 + Math.sin(17 * t)) + 0.2 * Math.sin(pulse * 10);
-      return Math.tanh(throat + mouth) * (0.78 + 0.22 * Math.sin(78 * t));
-    }, seconds * 0.12);
-    noise(0, seconds, volume * 0.28, 350, 1600, 0.9, seconds * 0.09);
-  }
-  build({ tone, noise, voice });
+  build({ tone, noise });
   for (let i = 0; i < data.length; i++) data[i] = Math.tanh(data[i]);
   return data;
 }
@@ -69,9 +64,6 @@ function ambience(kind) {
     if (kind === "weapon9") {
       noise(0, length, 0.38, 55, 430, 0);
       noise(0, length, 0.13, 1250, 4700, 0);
-    } else if (kind === "burn") {
-      noise(0, length, 0.16, 100, 820, 0);
-      for (let j = 0; j < 42; j++) noise(Math.random() * 1.36, 0.035, 0.18, 1800, 6900);
     } else {
       noise(0, length, 0.1, 2900, 8800, 0);
       for (let i = 0; i < 32; i++) {
@@ -112,14 +104,6 @@ const recipes = {
     noise(0.18, 1.32, 0.36, 95, 1100, 2);
     for (let i = 0; i < 10; i++) noise(Math.random() * 0.62, 0.12, 0.2, 650, 5200, 4);
   }),
-  tree: () => synth(0.85, ({ noise, tone }) => {
-    for (const t of [0, 0.035, 0.088, 0.16, 0.31]) {
-      noise(t, 0.11, 0.58, 210, 4000, 4);
-      tone(t, 0.12, 0.3, 250, 145);
-    }
-    noise(0.18, 0.65, 0.42, 90, 1040, 1.4);
-    tone(0.32, 0.38, 0.55, 115, 55);
-  }),
   bush: () => synth(0.57, ({ noise }) => {
     noise(0, 0.12, 0.57, 150, 2600);
     for (let i = 0; i < 8; i++) noise(i * 0.041, 0.24, 0.24, 900, 7600);
@@ -136,34 +120,11 @@ const recipes = {
       tone(Math.random() * 0.34, 0.087, 0.14, f, f * 1.75);
     }
   }),
-  burn: () => ambience("burn"),
   corrosion: () => ambience("corrosion"),
-  growl: () => synth(1.16, ({ voice }) => voice(85, 51, 0.56)),
-  zombieHurt: () => synth(0.25, ({ voice, noise }) => {
-    voice(138, 87, 0.5);
-    noise(0, 0.1, 0.46, 140, 2100);
-  }),
-  zombieDeath: () => synth(0.83, ({ voice, noise }) => {
-    voice(120, 33, 0.55);
-    noise(0.47, 0.32, 0.3, 70, 490);
-  }),
-  hurt: () => synth(0.34, ({ voice, tone }) => {
-    voice(205, 120, 0.54);
-    tone(0, 0.23, 0.57, 210, 58);
-  }),
-  death: () => synth(1.75, ({ tone, voice }) => {
-    voice(175, 58, 0.57);
-    tone(0.2, 1.55, 0.27, 196, 49, 1, 0.1);
-    tone(0.28, 1.46, 0.2, 147, 36, 1, 0.1);
-  }),
   step: () => synth(0.23, ({ noise }) => {
     noise(0, 0.14, 0.10, 45, 260, 2.5, 0.019);
     noise(0.016, 0.15, 0.065, 540, 2300, 2, 0.028);
     noise(0.085, 0.14, 0.038, 980, 3500, 1.8, 0.034);
-  }),
-  jump: () => synth(0.34, ({ tone, noise }) => {
-    tone(0, 0.21, 0.31, 80, 164);
-    noise(0, 0.33, 0.29, 450, 2840, 2, 0.043);
   }),
   coin: () => synth(0.45, ({ tone }) => {
     tone(0, 0.13, 0.25, 1319, 1319);
@@ -176,13 +137,16 @@ const recipes = {
   }),
 };
 
-const cooldown = { growl: 1.45, zombieHurt: 0.16, zombieDeath: 0.08, hurt: 0.2, rustle: 0.18 };
+const cooldown = { zombieHurt: 0.3, zombieDeath: 0.22, hurt: 0.27, rustle: 0.18 };
 
 export class GameAudio {
   constructor() {
     this.buffers = new Map();
-    this.grassSteps = [];
-    this.lastStep = -1;
+    this.clips = new Map();
+    this.previousClip = new Map();
+    this.growl = null;
+    this.growlDelay = 0;
+    this.proximity = 0;
     this.loops = new Map();
     this.last = new Map();
     this.volume = 75;
@@ -202,19 +166,60 @@ export class GameAudio {
     }
   }
 
-  async loadGrassSteps() {
+  async loadClips(file, layout) {
     try {
-      const response = await fetch(new URL("../audio/grass-steps.wav", import.meta.url));
-      if (!response.ok) return;
+      const response = await fetch(new URL("../audio/" + file, import.meta.url));
+      if (!response.ok) throw new Error(response.statusText);
       const track = await this.ctx.decodeAudioData(await response.arrayBuffer());
       const samples = track.getChannelData(0);
-      const length = Math.floor(track.length / GRASS_STEPS);
-      this.grassSteps = Array.from({ length: GRASS_STEPS }, (_, i) => {
-        const clip = this.ctx.createBuffer(1, length, track.sampleRate);
-        clip.copyToChannel(samples.subarray(i * length, (i + 1) * length), 0);
-        return clip;
-      });
-    } catch {}
+      let offset = 0;
+      for (const [key, [count, seconds]] of Object.entries(layout)) {
+        const clips = [];
+        for (let i = 0; i < count; i++) {
+          const start = Math.round(offset * track.sampleRate);
+          offset += seconds;
+          const end = Math.round(offset * track.sampleRate);
+          const clip = this.ctx.createBuffer(1, end - start, track.sampleRate);
+          clip.copyToChannel(samples.subarray(start, end), 0);
+          clips.push(clip);
+        }
+        this.clips.set(key, clips);
+      }
+    } catch (error) {
+      console.warn("Не вдалося завантажити " + file, error);
+    }
+  }
+
+  updateGrowl(dt, distance, pan) {
+    if (!this.ctx || this.muted || distance >= 30 || !this.clips.has("growl")) {
+      this.stopGrowl();
+      return;
+    }
+    const proximity = distance < 7 ? 3 : distance < 14 ? 2 : 1;
+    const level = 0.1 + 1.65 / (1 + (distance / 9) ** 2);
+    this.growlDelay -= dt;
+    if (proximity > this.proximity) this.growlDelay = 0;
+    this.proximity = proximity;
+    const time = this.ctx.currentTime;
+    if (this.growl && time < this.growl.until) {
+      this.growl.gain.gain.setTargetAtTime(level, time, 0.05);
+      this.growl.stereo.pan.setTargetAtTime(pan, time, 0.045);
+      return;
+    }
+    if (this.growlDelay > 0) return;
+    const sound = this.start("growl", level, false, pan);
+    sound.until = time + sound.source.buffer.duration / sound.source.playbackRate.value;
+    this.growl = sound;
+    this.growlDelay = 1.7 + distance * 0.14 + Math.random() * 0.45;
+  }
+
+  stopGrowl() {
+    if (this.growl && this.ctx.currentTime < this.growl.until) {
+      this.growl.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.02);
+      this.growl.source.stop(this.ctx.currentTime + 0.09);
+    }
+    this.growl = null;
+    this.growlDelay = this.proximity = 0;
   }
 
   unlock() {
@@ -229,7 +234,9 @@ export class GameAudio {
       this.output = this.ctx.createGain();
       this.output.gain.value = this.volume / 100;
       this.master.connect(limiter).connect(this.output).connect(this.ctx.destination);
-      this.loadGrassSteps();
+      this.loadClips("voices-and-tree.wav", recordings);
+      this.loadClips("fire.wav", { burn: [1, 8] });
+      this.loadClips("grass-steps.wav", { step: [6, 0.3] });
     }
     if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
   }
@@ -241,7 +248,14 @@ export class GameAudio {
 
   start(key, level, loop, pan) {
     const ctx = this.ctx;
-    if (!this.buffers.has(key)) {
+    const clips = this.clips.get(key);
+    if (clips) {
+      const previous = this.previousClip.get(key) ?? -1;
+      const choices = previous < 0 ? clips.length : clips.length - 1;
+      const index = (previous + 1 + Math.floor(Math.random() * choices)) % clips.length;
+      this.previousClip.set(key, index);
+      this.buffers.set(key, clips[index]);
+    } else if (!this.buffers.has(key)) {
       const samples = recipes[key]();
       const buffer = ctx.createBuffer(1, samples.length, RATE);
       buffer.copyToChannel(samples, 0);
@@ -252,31 +266,32 @@ export class GameAudio {
     source.loop = loop;
     const vary = key !== "coin" && key !== "purchase" && !loop;
     source.playbackRate.value = vary ? 0.93 + 0.14 * Math.random() : 1;
-    gain.gain.value = level;
+    if (key === "burn") {
+      gain.gain.setValueAtTime(0, ctx.currentTime);
+      gain.gain.setTargetAtTime(level, ctx.currentTime, 0.025);
+    } else {
+      gain.gain.value = level;
+    }
     const stereo = ctx.createStereoPanner();
     stereo.pan.value = Math.max(-1, Math.min(1, pan));
     source.connect(gain).connect(stereo).connect(this.master);
     source.onended = () => { source.disconnect(); gain.disconnect(); stereo.disconnect(); };
     source.start();
-    return { source, gain };
+    return { source, gain, stereo };
   }
 
   play(key, level = 1, pan = 0) {
     if (!this.ctx || this.muted || level < 0.015) return;
+    if (!recipes[key] && !this.clips.has(key)) return;
     const now = this.ctx.currentTime;
     if (now - this.last.get(key) < (cooldown[key] ?? 0.028)) return;
     this.last.set(key, now);
-    if (key === "step" && this.grassSteps.length) {
-      const choices = this.lastStep < 0 ? GRASS_STEPS : GRASS_STEPS - 1;
-      this.lastStep = (this.lastStep + 1 + Math.floor(Math.random() * choices)) % GRASS_STEPS;
-      this.buffers.set(key, this.grassSteps[this.lastStep]);
-      level *= 0.86 + Math.random() * 0.14;
-    }
+    if (key === "step") level *= 0.86 + Math.random() * 0.14;
     this.start(key, level, false, pan);
   }
 
   loop(key, level) {
-    if (!this.ctx) return;
+    if (!this.ctx || (!recipes[key] && !this.clips.has(key))) return;
     const active = this.loops.get(key);
     const now = this.ctx.currentTime;
     if (level < 0.015 || this.muted) {
@@ -292,6 +307,7 @@ export class GameAudio {
   }
 
   stopLoops() {
+    this.stopGrowl();
     for (const key of this.loops.keys()) this.loop(key, 0);
   }
 }

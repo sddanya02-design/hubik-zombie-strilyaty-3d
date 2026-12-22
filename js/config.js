@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { createTerrain } from "./terrain.js";
 
 export const CONFIG = {
-  speed: 15.0,
+  speed: 12.0,
   camHeight: 1.7,
   camHeight3rd: 2.5,
   camDist3rd: 4.5,
@@ -87,7 +87,7 @@ export const weapons = {
     count: 6,
     type: "standard",
     magSize: 6,
-    ammoPrice: 110,
+    ammoPrice: 60,
     reloadTime: 1.5,
     pose: grip(0.39, 0.55, 1.28),
   },
@@ -117,7 +117,7 @@ export const weapons = {
     count: 1,
     type: "standard",
     magSize: 25,
-    ammoPrice: 80,
+    ammoPrice: 120,
     reloadTime: 2.0,
     pose: grip(0.4, 0.56, 1.23),
   },
@@ -135,7 +135,7 @@ export const weapons = {
     type: "standard",
     hasScope: true,
     magSize: 5,
-    ammoPrice: 150,
+    ammoPrice: 105,
     reloadTime: 2.5,
     pose: grip(0.41, 0.53, 1.35),
   },
@@ -151,7 +151,7 @@ export const weapons = {
     type: "explosive",
     aoe: 10.0,
     magSize: 1,
-    ammoPrice: 300,
+    ammoPrice: 120,
     reloadTime: 2.0,
     pose: grip(0.35, 0.62, 1.21),
   },
@@ -160,7 +160,7 @@ export const weapons = {
     hint: "Пряме влучання й отрута. Роз’їдає залізо та алюміній.",
     type: "acid", color: 0xb4ff35, price: 1800,
     damage: 45, speed: 47, spread: 0, count: 1, delay: 700,
-    magSize: 8, ammoPrice: 120, reloadTime: 2.1,
+    magSize: 8, ammoPrice: 150, reloadTime: 2.1,
     pose: grip(0.395, 0.54, 1.28),
   },
   8: {
@@ -168,7 +168,7 @@ export const weapons = {
     hint: "Сильний поштовх. Гасить вогняних і сповільнює залізних.",
     type: "water", color: 0x52dbff, price: 750,
     damage: 12, speed: 72, spread: 0, count: 1, delay: 140,
-    magSize: 30, ammoPrice: 35, reloadTime: 1.3,
+    magSize: 30, ammoPrice: 60, reloadTime: 1.3,
     pose: grip(0.395, 0.54, 1.28),
   },
   9: {
@@ -176,13 +176,13 @@ export const weapons = {
     hint: "Тримай ЛКМ. Струмінь сягає 16 м. Ефективний проти льоду й дерева.",
     type: "flame", color: 0xff8533, price: 2300,
     damage: 95, range: 16, fuelPerSecond: 20, delay: 0,
-    magSize: 100, ammoPrice: 140, reloadTime: 2.5,
+    magSize: 100, ammoPrice: 90, reloadTime: 2.5,
     pose: grip(0.395, 0.54, 1.28),
   },
 };
 
 export const WEAPON_COUNT = Object.keys(weapons).length;
-export const ammoAmounts = { 2: 7, 3: 500, 4: 100, 5: 15, 6: 5, 7: 24, 8: 120, 9: 200 };
+export const ammoAmounts = { 2: 12, 3: 500, 4: 100, 5: 15, 6: 6, 7: 24, 8: 120, 9: 250 };
 
 export const tpsOffsets = {
   1: new THREE.Vector3(0, -0.79, -0.095),
