@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="description" content="Губік Зомбі Стріляти 3D — браузерна 3D гра про виживання проти зомбі" />
-  <title>Губік Зомбі Стріляти 3D · v2.3.0</title>
+  <title>Губік Зомбі Стріляти 3D · v2.4.0</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23091918' rx='6'/%3E%3Cg stroke='%23b4ff35' stroke-width='3' fill='none'%3E%3Ccircle cx='16' cy='16' r='10'/%3E%3Cpath d='M16 2v9m0 10v9M2 16h9m10 0h9'/%3E%3C/g%3E%3C/svg%3E" />
   <link rel="stylesheet" href="style.css" />
   <link rel="preload" href="./audio/voices-and-tree.wav" as="fetch" crossorigin />
@@ -266,37 +266,66 @@
   </div>
 
   <div id="shop-menu">
-    <h2>⚔ Магазин ⚔</h2>
+    <h2>Магазин <span id="shop-money"></span></h2>
+    <div id="shop-tabs">
+      <button type="button" aria-pressed="true" id="tab-weapons">Зброя</button>
+      <button type="button" aria-pressed="false" id="tab-farm">Пасіка й транспорт</button>
+    </div>
     <div class="shop-item medkit">
       <span class="shop-item-name">✚ Аптечка <small>Миттєво відновлює до 25 HP.</small></span>
       <button class="shop-btn" id="buy-medkit" disabled>$250</button>
     </div>
     <div id="shop-items"></div>
+    <div id="farm-items" hidden>
+      <div class="shop-item">
+        <span class="shop-item-name">Яйце бджоли <small>Віднеси в інкубатор біля старту й захищай від Сані 3 хвилини. Кожне наступне яйце дорожче.</small></span>
+        <button class="shop-btn" id="buy-egg"></button>
+      </div>
+      <div class="shop-item">
+        <span class="shop-item-name">Мед <small id="sale-info"></small></span>
+        <button class="shop-btn" id="sell-honey"></button>
+      </div>
+      <div class="shop-item">
+        <span class="shop-item-name">Туалет на колесах <small>Їдь удвічі швидше й отримуй на 20% менше шкоди від прямих атак. Сідай поруч із магазином [E].</small></span>
+        <button class="shop-btn" id="buy-vehicle"></button>
+      </div>
+    </div>
     <button id="close-shop-btn">ЗАКРИТИ (Esc)</button>
   </div>
 
+  <section id="backpack" role="dialog" aria-modal="true" aria-label="Рюкзак" hidden>
+    <div class="pack-panel">
+      <header><h2>Рюкзак</h2><button id="close-pack">Закрити [B]</button></header>
+      <div id="pack-stock"></div>
+      <p id="pack-guide"></p>
+      <div id="pack-swap"></div>
+    </div>
+  </section>
+  <div id="theft" hidden>Саня вкрав в Губіка яйце!</div>
   <div id="start-screen">
     <h1 style="color:#0f0">ГУБІК ЗОМБІ СТРІЛЯТИ 3D</h1>
-    <div id="version-badge">v2.3.0</div>
+    <div id="version-badge">v2.4.0</div>
 
     <div id="changelog">
-      <div class="cl-title">ЩО НОВОГО У v2.3.0</div>
+      <div class="cl-title">ЩО НОВОГО У v2.4.0</div>
       <ul>
-        <li><b class="acid">30 рівнів</b> · Першу прокачку обираєш до бою. За кожен $1 від убивства зомбі отримуєш 0,4 XP без бонусів.</li>
-        <li><b>11 прокачок по 5 рангів</b> · Обери одну з трьох карток мишею або клавішами 1–3. Натисни R, щоб змінити варіанти один раз за гру.</li>
-        <li><b>Панель гравця</b> · Видно рівень, шкалу XP та всі бонуси.</li>
-        <li><b class="flame">З 07:00 до 22:00</b> максимальне здоров’я зомбі поступово зростає на 150%, а шкода — на 75%.</li>
-        <li><b class="water">Звуки</b> · Ричання попереджає про наближення зомбі. Оновлено звуки горіння, стрибків, ударів, смерті й ламання дерев.</li>
-        <li><b>Рух</b> · Гравець і зомбі рухаються на 20% повільніше. Винятки — кам’яні, залізні й вольфрамові зомбі.</li>
-        <li><b>Магазин</b> · Оновлено ціни на боєприпаси. Тепер за одну покупку отримуєш 12 набоїв для SHOTGUN, 6 ракет або 250 одиниць пального.</li>
-        <li><b>Кислота</b> · Калюжа радіусом 2,6 м зникає через 6 с. Базова тривалість отруєння — 3,5 с.</li>
+        <li><b class="water">Пасіка</b> · Купи яйце в магазині, постав в інкубатор біля старту й захищай 3 хвилини. Наздожени Саню до бар’єра, щоб повернути яйце.</li>
+        <li><b>Вулик</b> · Зрубай 8 дерев і збудуй вулик. До 5 бджіл збиратимуть пилок. Забирай мед, поки вулик не заповнився, і продавай або заряджай ним гармату.</li>
+        <li><b class="flame">HONEY CANNON</b> · Гармата потрапляє в рюкзак [B]. Поміняй її місцями зі зброєю в одному з 9 слотів.</li>
+        <li><b>Баланс</b> · Мед завдає 10 од. шкоди за влучання. Калюжа діє 8 с і сповільнює навіть металевих зомбі. ACID CANNON коштує $2000.</li>
+        <li><b>Туалет на колесах</b> · Сідай і злізай клавішею [E]. Він бере на себе 20% шкоди від прямих атак, поки не зламається.</li>
+        <li><b class="acid">Слаймовий зомбі</b> · Після загибелі ділиться надвоє. Його половинки теж діляться.</li>
+        <li><b>Звук</b> · Додано фонову музику, дзижчання бджіл, звуки гармати й коліс. На паузі [Esc] можна окремо налаштувати музику та ефекти.</li>
       </ul>
     </div>
 
     <div id="pause-settings">
-      <label for="game-volume">Гучність гри</label>
+      <label for="game-volume">Звукові ефекти</label>
       <output id="volume-value" for="game-volume"></output>
       <input id="game-volume" type="range" min="0" max="100" step="1" />
+      <label for="music-volume">Музика</label>
+      <output id="music-value" for="music-volume"></output>
+      <input id="music-volume" type="range" min="0" max="100" step="1" />
       <button type="button" id="mute-button"></button>
     </div>
     <button type="button" class="btn" style="margin-top:18px">ПОЧАТИ ГРУ</button>
@@ -322,6 +351,8 @@
 
   <div id="headshot">Headshot!</div>
   <div id="ui-layer">
+    <div id="farm-hud"></div>
+    <div id="farm-prompt"></div>
     <div id="hud-top">
       <div id="info">
         HP: <span id="hp" style="color:#f44">100/100</span> &nbsp;|&nbsp;
@@ -351,7 +382,7 @@
 
     <div class="controls-hint">
       [1–9 / Коліщатко] Зброя · [Space] Стрибок · <span id="camera-hint">[C] Ззаду</span> ·
-      [WASD] Рух · [R] Перезарядка · [F] Приціл · <span id="sound-hint">[M] Звук</span> · [Esc] Пауза
+      [WASD] Рух · [B] Рюкзак · [E] Дія · [R] Перезарядка · [F] Приціл · <span id="sound-hint">[M] Звук</span> · [Esc] Пауза
     </div>
     <div id="fps-counter">FPS: --</div>
     <div id="aim"></div>

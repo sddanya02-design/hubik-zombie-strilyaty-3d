@@ -12,6 +12,18 @@ import {
 } from "./progression.js";
 import { createUpgradeUI } from "./upgrades.js";
 
+import {
+  FARM, newFarm, purchaseEgg, placeEgg, takeEgg, resolveTheft, incubate, buildHive,
+  collectHoney, swapWeapon, absorbHit,
+} from "./apiary.js";
+import { createFarmWorld } from "./farm-world.js";
+import { bindFarmUI, selectTab, refreshFarmShop, showPack, hidePack, distance, interaction, farmHUD } from "./farm-ui.js";
+
+let farm = newFarm();
+let farmWorld, raider = null;
+let packing = false;
+let notice = "", noticeTime = 0, theftTime = 0;
+
 const audio = new GameAudio();
 let progress = newProgress();
 let stats = playerStats(progress.ranks);
@@ -259,8 +271,11 @@ function worldSound(key, pos) {
   audio.play(key, level, _audioOffset.dot(_audioRight) / Math.max(3, distance));
 }
 
-function hurtPlayer(amount) {
-  hp = Math.max(0, hp - amount * stats.armor);
+function hurtPlayer(amount, direct = false) {
+  const damage = amount * stats.armor;
+  const riding = farm.riding;
+  hp = Math.max(0, hp - (direct ? absorbHit(farm, damage) : damage));
+  if (riding && !farm.riding) farmMessage("Туалет зламався!");
   if (hp > 0) audio.play("hurt");
   lastActionTime = performance.now();
   updateUI();
@@ -347,14 +362,14 @@ function renderWeaponPreview(weaponId) {
 function buildHotbar() {
   const hotbar = document.getElementById("hotbar");
   hotbar.innerHTML = "";
-  for (let i = 1; i <= WEAPON_COUNT; i++) {
+  for (const i of farm.slots) {
     const cell = document.createElement("div");
     cell.className = "hotbar-cell";
     cell.id = `hotbar-cell-${i}`;
 
     const num = document.createElement("span");
     num.className = "hotbar-num";
-    num.textContent = i;
+    num.textContent = farm.slots.indexOf(i) + 1;
     cell.appendChild(num);
 
     const icon = document.createElement("div");
@@ -480,23 +495,30 @@ function init() {
   const restartBtn = document.getElementById("restart-btn");
   const shopMenu = document.getElementById("shop-menu");
   const closeShopBtn = document.getElementById("close-shop-btn");
-  const volumeSlider = document.getElementById("game-volume");
-  const volumeValue = document.getElementById("volume-value");
+  const effectsSlider = document.getElementById("game-volume");
+  const musicSlider = document.getElementById("music-volume");
   const muteButton = document.getElementById("mute-button");
-  const volumeKey = "hubik.gameVolume";
 
   function syncVolume() {
-    volumeSlider.value = audio.volume;
-    volumeValue.value = audio.volume + "%";
-    volumeSlider.setAttribute("aria-valuetext", volumeValue.value);
-    muteButton.textContent = audio.muted ? "[M] Увімкнути звук" : "[M] Вимкнути звук";
+    for (const [slider, output, level] of [
+      [effectsSlider, "volume-value", audio.effectsVolume],
+      [musicSlider, "music-value", audio.musicVolume],
+    ]) {
+      slider.value = level;
+      document.getElementById(output).value = level + "%";
+      slider.setAttribute("aria-valuetext", level + "%");
+    }
+    muteButton.textContent = audio.muted ? "[M] Відновити гучність" : "[M] Вимкнути все";
     document.getElementById("sound-hint").textContent = audio.muted ? "[M] Без звуку" : "[M] Звук";
   }
 
   function saveVolume() {
     syncVolume();
     try {
-      localStorage.setItem(volumeKey, String(audio.volume));
+      const [effects, music] = audio.lastMix;
+      localStorage.setItem("hubik.gameVolume", String(effects));
+      localStorage.setItem("hubik.musicVolume", String(music));
+      localStorage.setItem("hubik.muted", String(audio.muted));
     } catch {}
   }
 
@@ -507,16 +529,26 @@ function init() {
   }
 
   try {
-    const saved = localStorage.getItem(volumeKey);
-    if (saved !== null) audio.setVolume(Number(saved));
+    const effects = Number(localStorage.getItem("hubik.gameVolume") ?? audio.effectsVolume);
+    const music = Number(localStorage.getItem("hubik.musicVolume") ?? effects * 0.6);
+    audio.setVolumes(effects, music);
+    if (localStorage.getItem("hubik.muted") === "true") audio.setVolumes(0, 0);
   } catch {}
   syncVolume();
-  volumeSlider.addEventListener("input", () => {
-    audio.setVolume(volumeSlider.valueAsNumber);
-    saveVolume();
-  });
+  for (const slider of [effectsSlider, musicSlider]) {
+    slider.addEventListener("input", () => {
+      audio.setVolumes(effectsSlider.valueAsNumber, musicSlider.valueAsNumber);
+      saveVolume();
+    });
+  }
   muteButton.addEventListener("click", toggleSound);
 
+  bindFarmUI({
+    close: closePack,
+    vehicle: () => farmShop("vehicle"),
+    sell: () => farmShop("sell"),
+    egg: () => farmShop("egg"),
+  });
   uiEls.medkit.addEventListener("click", buyMedkit);
   startScreen.addEventListener("click", (event) => {
     if (startScreen.classList.contains("paused") && !event.target.closest(".btn")) return;
@@ -536,6 +568,7 @@ function init() {
   });
 
   controls.addEventListener("lock", () => {
+    audio.resumeMusic();
     document.body.classList.remove("in-menu", "shopping");
     startScreen.style.display = "none";
     gameOverScreen.style.display = "none";
@@ -547,9 +580,10 @@ function init() {
     audio.stopLoops();
     moveForward = moveBackward = moveLeft = moveRight = false;
     if (isSniperAiming) toggleSniperScope();
-    if (choosing) return;
+    if (choosing || packing) return;
     if (inShopZone && !isGameOver) {
       isShopOpen = true;
+      updateShopButtons();
       document.body.classList.add("shopping");
       shopMenu.style.display = "flex";
     } else if (hp > 0 && !isGameOver) {
@@ -573,6 +607,10 @@ function init() {
       else if (!e.repeat && e.code === "KeyR") upgradeUI.reroll();
       return;
     }
+    if (packing) {
+      if (!e.repeat && (e.code === "KeyB" || e.code === "Escape")) closePack();
+      return;
+    }
     if (isShopOpen && e.code === "Escape") {
       closeShop();
       return;
@@ -586,8 +624,16 @@ function init() {
       return;
     }
 
+    if (e.code === "KeyB" && !e.repeat) {
+      openPack();
+      return;
+    }
+    if (e.code === "KeyE" && !e.repeat) {
+      interact();
+      return;
+    }
     if (e.code.startsWith("Digit")) {
-      const slot = Number(e.code.slice(5));
+      const slot = farm.slots[Number(e.code.slice(5)) - 1];
       if (ownedWeapons.includes(slot)) switchWeapon(slot);
       return;
     }
@@ -606,7 +652,7 @@ function init() {
         moveRight = true;
         break;
       case "Space":
-        if (canJump) {
+        if (canJump && !farm.riding) {
           velocityY = CONFIG.jumpForce;
           audio.play("jump");
           canJump = false;
@@ -650,17 +696,14 @@ function init() {
   document.addEventListener("wheel", (e) => {
     if (isGameOver || choosing || !controls.isLocked || isSniperAiming) return;
     const dir = e.deltaY > 0 ? 1 : -1;
-    let newIdx = weaponIdx + dir;
-    if (newIdx < 1) newIdx = WEAPON_COUNT;
-    if (newIdx > WEAPON_COUNT) newIdx = 1;
-    for (let tries = 0; tries < WEAPON_COUNT; tries++) {
-      if (ownedWeapons.includes(newIdx)) {
-        switchWeapon(newIdx);
+    const slots = farm.slots;
+    let index = slots.indexOf(weaponIdx);
+    for (let tries = 0; tries < slots.length; tries++) {
+      index = (index + dir + slots.length) % slots.length;
+      if (ownedWeapons.includes(slots[index])) {
+        switchWeapon(slots[index]);
         break;
       }
-      newIdx += dir;
-      if (newIdx < 1) newIdx = WEAPON_COUNT;
-      if (newIdx > WEAPON_COUNT) newIdx = 1;
     }
   });
 
@@ -682,6 +725,7 @@ function init() {
 
   treeColliders = Utils.createVegetation(scene, 290);
   bushColliders = Utils.createBushes(scene, 290, treeColliders);
+  farmWorld = createFarmWorld(scene, treeColliders.flowers);
   plants = treeColliders.concat(bushColliders);
   plantGrid = buildSpatialGrid(plants, p => p.radius + 1.5);
   treeGrid = buildSpatialGrid(treeColliders, (t) => t.radius + 1.0);
@@ -808,6 +852,159 @@ function toggleSniperScope() {
   }
 }
 
+function farmMessage(message) {
+  notice = message;
+  noticeTime = 2.5;
+}
+
+function openPack() {
+  packing = true;
+  noticeTime = 0;
+  controls.unlock();
+  showPack(farm, ammoReserve[10], ownedWeapons, renderWeaponPreview, index => {
+    const previous = farm.slots[index];
+    if (!swapWeapon(farm, ownedWeapons, index)) return;
+    buildHotbar();
+    if (weaponIdx === previous) switchWeapon(farm.slots[index]);
+    else {
+      updateHotbarAmmo();
+      if (isReloading) document.getElementById("hotbar-cell-" + weaponIdx)?.classList.add("reloading");
+    }
+    closePack();
+  });
+}
+
+function closePack() {
+  packing = false;
+  hidePack();
+  lastTime = performance.now();
+  controls.lock();
+}
+
+function farmShop(action) {
+  if (!isShopOpen || !inShopZone || hp <= 0 || choosing) return;
+  if (action === "egg") {
+    const cost = purchaseEgg(farm, money);
+    if (!cost) return;
+    money -= cost;
+  } else if (action === "vehicle") {
+    if (money < FARM.vehiclePrice || farm.vehicleHp) return;
+    money -= FARM.vehiclePrice;
+    farm.vehicleHp = FARM.vehicleHp;
+    farmWorld.park(playerPos);
+  } else if (action === "sell") {
+    if (!ammoReserve[10]) return;
+    earnMoney(ammoReserve[10] * FARM.sale);
+    ammoReserve[10] = 0;
+  }
+  audio.play("purchase");
+  updateUI();
+}
+
+function interact() {
+  const action = interaction(farm, playerPos, farmWorld.vehicle.position);
+  if (!action) return;
+  if (action === "place") {
+    placeEgg(farm);
+    farmMessage("Захищай яйце від Сані протягом 3 хвилин!");
+  } else if (action === "build") {
+    buildHive(farm);
+    farmMessage("Вулик готовий!");
+  } else if (action === "collect") {
+    const amount = collectHoney(farm);
+    ammoReserve[10] += amount;
+    farmMessage("Мед +" + amount + " · Зарядити гармату [R]");
+  } else {
+    farm.riding = action === "ride";
+    if (!farm.riding) {
+      const yaw = playerContainer.rotation.y;
+      for (const side of [1, -1]) {
+        const x = playerPos.x + Math.cos(yaw) * 1.45 * side;
+        const z = playerPos.z - Math.sin(yaw) * 1.45 * side;
+        if (Math.max(Math.abs(x), Math.abs(z)) > CONFIG.playAreaHalf || hasNearbyTreeBlock(x, z, .3) ||
+            (Math.abs(x - CONFIG.shopPos.x) < 4.2 && Math.abs(z - CONFIG.shopPos.z) < 3.7)) continue;
+        playerPos.set(x, terrain.heightAt(x, z), z);
+        break;
+      }
+    }
+  }
+  if (action !== "ride" && action !== "exit") audio.play("purchase");
+  updateUI();
+}
+
+function updateFarm(dt) {
+  noticeTime = Math.max(0, noticeTime - dt);
+  theftTime = Math.max(0, theftTime - dt);
+  if (incubate(farm, dt)) {
+    raider = null;
+    farmMessage(farm.hive ? "Бджола вилупилась і летить до вулика!" : "Бджола вилупилась! Збудуй вулик.");
+    audio.play("coin");
+    if (isShopOpen) updateShopButtons();
+  }
+  if (farm.egg === "incubating" && !raider) {
+    let closest = Infinity;
+    for (const z of zombies) {
+      if (z.userData.specialType !== "sanya" || distance(z.position, CONFIG.shopPos) < CONFIG.shopRadius + 2) continue;
+      const d = distance(z.position, FARM.nest);
+      if (d < closest) {
+        closest = d;
+        raider = z;
+      }
+    }
+    if (!raider && farm.raidDelay <= 0 && !inShopZone && !isShopOpen) {
+      raider = spawnZombie(dt, "sanya") ?? null;
+      farm.raidDelay = 1;
+    }
+  }
+}
+
+function moveRaider(z, stepTime) {
+  const data = z.userData;
+  const fleeing = data.id === farm.carrier;
+  const goal = fleeing ? data.escape : FARM.nest;
+  const pos = z.position;
+  const step = data.speed * stepTime * (fleeing ? 2.8 : 1.2);
+  _zLookTarget.set(goal.x, pos.y, goal.z);
+  _zPushDir.subVectors(_zLookTarget, pos).normalize();
+  z.lookAt(_zLookTarget);
+  const direction = Math.atan2(_zPushDir.z, _zPushDir.x);
+  const side = data.id % 2 ? 1 : -1;
+  for (const turn of [0, .55, 1.1, 1.58, 2.05, -.55, -1.1, -1.58, -2.05]) {
+    const x = pos.x + step * Math.cos(direction + side * turn);
+    const zz = pos.z + step * Math.sin(direction + side * turn);
+    if (hasNearbyTreeBlock(x, zz, .35) || Math.hypot(x - CONFIG.shopPos.x, zz - CONFIG.shopPos.z) < CONFIG.shopRadius + 1) continue;
+    pos.x = x;
+    pos.z = zz;
+    break;
+  }
+  data.parts.rArm.rotation.x = -1.45;
+  data.parts.lLeg.rotation.x = Math.sin(gameTimeSeconds * (fleeing ? 22 : 14)) * .8;
+  data.parts.rLeg.rotation.x = -data.parts.lLeg.rotation.x;
+  if (!fleeing && distance(pos, FARM.nest) <= 1.25 && takeEgg(farm, data.id)) {
+    data.parts.lArm.rotation.x = -1.1;
+    data.escape = { x: pos.x, z: -CONFIG.playAreaHalf };
+    farmMessage("Саня схопив яйце! Зупини його до бар’єра!");
+    if (isShopOpen) updateShopButtons();
+  } else if (fleeing && Math.max(Math.abs(pos.x), Math.abs(pos.z)) >= CONFIG.playAreaHalf - .1) {
+    data.parts.lArm.rotation.x = -1.5;
+    resolveTheft(farm, data.id, false);
+    raider = null;
+    theftTime = 4;
+    if (isShopOpen) updateShopButtons();
+  }
+}
+
+function drawFarm(dt) {
+  const yaw = playerContainer.rotation.y;
+  const vehicle = farmWorld.vehicle;
+  const { buzz, moved } = farmWorld.update(farm, dt, gameTimeSeconds, playerPos, yaw, farm.egg === "carried" ? raider : null);
+  farmWorld.updateSigns(activeCamera(), labelBounds);
+  audio.loop("bee", controls.isLocked ? buzz : 0);
+  audio.loop("wheels", controls.isLocked && canJump && moved > .001 ? .64 : 0);
+  farmHUD(farm, playerPos, yaw, vehicle.position, raider, formatTime(Math.ceil(farm.hatchTime)),
+    noticeTime > 0 ? notice : "", theftTime > 0);
+}
+
 function buildShopUI() {
   const container = document.getElementById("shop-items");
   container.innerHTML = "";
@@ -815,13 +1012,14 @@ function buildShopUI() {
   for (let i = 2; i <= WEAPON_COUNT; i++) {
     const w = weapons[i];
     const div = document.createElement("div");
-    div.className = "shop-item";
+    div.className = w.type === "honey" ? "shop-item honey" : "shop-item";
+    const ammo = ammoAmounts[i] ? `<button class="shop-btn ammo-btn" id="btn-ammo-${i}" title="Поповнити запас">
+      +${ammoAmounts[i]} · $${w.ammoPrice}
+    </button>` : "";
     div.innerHTML = `
       <span class="shop-item-name">${w.name}${w.hint ? `<small>${w.hint}</small>` : ""}</span>
       <button class="shop-btn" id="btn-buy-${i}">$${w.price}</button>
-      <button class="shop-btn ammo-btn" id="btn-ammo-${i}" title="Поповнити запас">
-        +${ammoAmounts[i]} · $${w.ammoPrice}
-      </button>
+      ${ammo}
     `;
     container.appendChild(div);
     document
@@ -829,7 +1027,7 @@ function buildShopUI() {
       .addEventListener("click", () => buyWeapon(i));
     document
       .getElementById(`btn-ammo-${i}`)
-      .addEventListener("click", () => buyAmmo(i));
+      ?.addEventListener("click", () => buyAmmo(i));
   }
 }
 
@@ -848,6 +1046,7 @@ function buyMedkit() {
 }
 
 function updateShopButtons() {
+  refreshFarmShop(farm, money, ammoReserve[10], scaledWhole(ammoReserve[10] * FARM.sale, stats.money));
   updateMedkitButton();
   for (let i = 2; i <= WEAPON_COUNT; i++) {
     const btn = document.getElementById(`btn-buy-${i}`);
@@ -874,6 +1073,11 @@ function buyWeapon(id) {
     money -= weapons[id].price;
     ownedWeapons.push(id);
     audio.play("purchase");
+    if (weapons[id].type === "honey") {
+      farmMessage("HONEY CANNON у рюкзаку [B]");
+      updateUI();
+      return;
+    }
     ammoMag[id] = magazineSize(weapons[id]);
     ammoReserve[id] = 0;
     updateUI();
@@ -885,7 +1089,7 @@ function buyWeapon(id) {
 
 function buyAmmo(id) {
   const w = weapons[id];
-  if (ownedWeapons.includes(id) && money >= w.ammoPrice) {
+  if (ammoAmounts[id] && ownedWeapons.includes(id) && money >= w.ammoPrice) {
     money -= w.ammoPrice;
     ammoReserve[id] += ammoAmounts[id];
     audio.play("purchase");
@@ -926,6 +1130,13 @@ function closeShop() {
 }
 
 function resetGame() {
+  farm = newFarm();
+  raider = null;
+  theftTime = noticeTime = 0;
+  playerModel.position.y = 0;
+  selectTab(false);
+  document.getElementById("theft").hidden = true;
+  farmWorld.update(farm, 0, 0, playerPos, 0, null);
   progress = newProgress();
   stats = playerStats(progress.ranks);
   upgradeUI.update(progress);
@@ -934,6 +1145,7 @@ function resetGame() {
   money = 0;
   ownedWeapons = [1];
   weaponIdx = 1;
+  buildHotbar();
   isGameOver = false;
   isSniperAiming = false;
   isReloading = false;
@@ -1006,7 +1218,7 @@ function resetGame() {
 }
 
 function switchWeapon(idx) {
-  if (!ownedWeapons.includes(idx)) return;
+  if (!ownedWeapons.includes(idx) || !farm.slots.includes(idx)) return;
 
   if (isSniperAiming && weaponIdx === 5) {
     isSniperAiming = false;
@@ -1055,9 +1267,9 @@ function toggleCamera() {
 }
 
 function positionFrontCamera() {
-  _playerHead.set(playerPos.x, playerPos.y + 1.1, playerPos.z);
+  _playerHead.set(playerPos.x, playerPos.y + (farm.riding ? 1.27 : 1.1), playerPos.z);
   _camDirNorm.set(0.72, 0.17, -1).normalize().applyQuaternion(playerContainer.quaternion);
-  let distance = 3.65;
+  let distance = farm.riding ? 4.95 : 3.65;
   _camRay.set(_playerHead, _camDirNorm);
   if (_camRay.intersectBox(_shopAABB, _camHitPoint)) {
     distance = Math.min(distance, Math.max(0.45, _playerHead.distanceTo(_camHitPoint) - 0.25));
@@ -1096,14 +1308,14 @@ function getDifficultyMultiplier() {
   return CONFIG.difficultyMin + (1.0 - CONFIG.difficultyMin) * t;
 }
 
-function spawnZombie(dt = 1 / 60) {
-  if (inShopZone || isShopOpen || zombies.length > 30) return;
+function spawnZombie(dt = 1 / 60, forcedType = null) {
+  if (inShopZone || isShopOpen || (!forcedType && zombies.length > 30)) return;
   const chance = CONFIG.zombieSpawnChance * Math.min(1, 0.75 + gameTimeSeconds / 720);
-  if (Math.random() > 1 - (1 - chance) ** (60 * dt)) return;
+  if (!forcedType && Math.random() > 1 - (1 - chance) ** (60 * dt)) return;
 
   const diff = getDifficultyMultiplier();
 
-  const specialType = chooseType(Math.random(), diff, gameTimeSeconds, treesDestroyed);
+  const specialType = forcedType ?? chooseType(Math.random(), diff, gameTimeSeconds, treesDestroyed);
   const variant = variants[specialType];
 
   const mutationChance = diff * THREE.MathUtils.clamp((gameTimeSeconds - 20) / 100, 0, 1);
@@ -1111,7 +1323,8 @@ function spawnZombie(dt = 1 / 60) {
   const isFast = !specialType && Math.random() < 0.2 * mutationChance;
   const isStrong = !specialType && Math.random() < 0.2 * mutationChance;
 
-  let zHp = 50 + 50 * CONFIG.difficultyMin;
+  const baseHp = 50 + 50 * CONFIG.difficultyMin;
+  let zHp = baseHp;
   let zSpeed = CONFIG.zombieBaseSpeed * (0.6 + 0.4 * diff);
   let zScale = 1.0;
   let zDamage = 4 + 4 * CONFIG.difficultyMin;
@@ -1179,6 +1392,7 @@ function spawnZombie(dt = 1 / 60) {
   }
 
   zHp *= 0.9 + Math.random() * 0.2;
+  if (specialType === "slime") zReward = variant.reward * zHp / (baseHp * variant.hp);
   const speedFactor = zombieSpeedFactor(specialType);
   zSpeed *= (0.9 + Math.random() * 0.2) * speedFactor;
   const mesh = zData.mesh;
@@ -1190,8 +1404,9 @@ function spawnZombie(dt = 1 / 60) {
   for (let i = 0; i < 15; i++) {
     const angle = Math.random() * Math.PI * 2;
     const dist = CONFIG.zombieMinSpawnDist + Math.random() * 30;
-    const tryX = playerPos.x + Math.cos(angle) * dist;
-    const tryZ = playerPos.z + Math.sin(angle) * dist;
+    const origin = forcedType ? FARM.nest : playerPos;
+    const tryX = origin.x + Math.cos(angle) * dist;
+    const tryZ = origin.z + Math.sin(angle) * dist;
     if (
       Math.hypot(tryX - CONFIG.shopPos.x, tryZ - CONFIG.shopPos.z) <
       CONFIG.safeZoneRadius
@@ -1249,9 +1464,38 @@ function spawnZombie(dt = 1 / 60) {
     detailMeshes: zData.detailMeshes,
     hitFlashTimer: 0,
   };
+  if (specialType === "slime") {
+    mesh.userData.generation = 0;
+    mesh.userData.reward = 4 * Math.round(mesh.userData.reward / 4);
+  }
   scaleZombie(mesh.userData, zombieGrowth(gameTimeSeconds));
   scene.add(mesh);
   zombies.push(mesh);
+  return mesh;
+}
+
+function splitSlime(z) {
+  const parent = z.userData;
+  if (parent.generation >= 2) return;
+  for (const side of [-1, 1]) {
+    const { mesh, parts, detailMeshes } = Utils.createVariantModel("slime");
+    mesh.scale.copy(z.scale).multiplyScalar(.7);
+    mesh.position.copy(z.position);
+    mesh.position.x = THREE.MathUtils.clamp(z.position.x + side * mesh.scale.x * .6, -CONFIG.playAreaHalf, CONFIG.playAreaHalf);
+    mesh.userData = {
+      ...parent, ...newEffects(), id: nextZombieId++, parts, detailMeshes,
+      generation: parent.generation + 1,
+      hp: parent.maxHp / 2, maxHp: parent.maxHp / 2, baseHp: parent.baseHp / 2,
+      damage: parent.damage / 2, baseDamage: parent.baseDamage / 2,
+      attackPush: parent.attackPush / 2, reward: parent.reward / 2,
+      scoreBonus: Math.ceil(parent.scoreBonus / 2),
+      hpSprite: null, hitFlashTimer: 0, attackTimer: .6, bushDmgCooldown: 0,
+      velocity: new THREE.Vector3(side * 3, 0, 0), velocityY: 2,
+      wanderTarget: new THREE.Vector3(), wanderTimer: 0, isProvoked: true,
+    };
+    scene.add(mesh);
+    zombies.push(mesh);
+  }
 }
 
 function removeZombie(z) {
@@ -1276,6 +1520,12 @@ function killZombie(index) {
   worldSound("zombieDeath", z.position);
   removeZombie(z);
   zombies.splice(index, 1);
+  if (z.userData.specialType === "slime") splitSlime(z);
+  if (z === raider) {
+    raider = null;
+    farm.raidDelay = 35;
+    if (resolveTheft(farm, z.userData.id, true)) farmMessage("Яйце врятовано! Вилуплення триває.");
+  }
   score += z.userData.scoreBonus || 1;
   const reward = earnMoney(z.userData.reward);
   grantKillXP(progress, reward);
@@ -1328,7 +1578,7 @@ function magazineSize(weapon) {
 function initAmmo() {
   for (let i = 1; i <= WEAPON_COUNT; i++) {
     const w = weapons[i];
-    ammoMag[i] = magazineSize(w);
+    ammoMag[i] = w.type === "honey" ? 0 : magazineSize(w);
     ammoReserve[i] = 0;
   }
 }
@@ -1428,6 +1678,7 @@ function damagePlant(plant, amount, byPlayer = true) {
   worldSound(plant.type === "bush" ? "bush" : "tree", plant);
   if (byPlayer && plant.type !== "bush") {
     treesDestroyed++;
+    farm.wood++;
     updateUI();
   }
 }
@@ -1462,7 +1713,7 @@ function hitZombie(z, type, amount, dir, headshot = false) {
   let force = amount * CONFIG.zombieKnockbackFactor, lift = 4.5;
   if (type === "explosive") { force = 15; lift = 10; }
   if (type === "water") { force = 38; lift = 6; }
-  if (type === "acid") { force = 3; lift = 0.8; }
+  if (type === "acid" || type === "honey") { force = 3; lift = 0.8; }
   data.velocity.x += dir.x * force * factor;
   data.velocity.z += dir.z * force * factor;
   if (type === "explosive" || z.position.y <= terrain.heightAt(z.position.x, z.position.z) + 0.05) {
@@ -1571,8 +1822,8 @@ function shoot(dt) {
   if (ammoMag[weaponIdx] <= 0) startReload();
 }
 
-function splashWater(pos) {
-  effects.impact(pos, "water");
+function splashLiquid(pos, type) {
+  effects.impact(pos, type);
   worldSound("splash", pos);
 }
 
@@ -1588,7 +1839,7 @@ function updateBullets(dt) {
       hitZombie(pass.zombie, w.type, damage, dir, pass.headshot);
       _bHit.copy(b.position).addScaledVector(dir, pass.distance);
       if (w.type === "acid") splashAcid(_bHit);
-      if (w.type === "water") splashWater(_bHit);
+      if (w.type === "water" || w.type === "honey") splashLiquid(_bHit, w.type);
     }
     const step = Math.min(distance, hit.distance);
     b.position.addScaledVector(dir, step);
@@ -1596,7 +1847,7 @@ function updateBullets(dt) {
     b.userData.life -= dt;
     if (hit.distance !== Infinity) {
       if (hit.blocked) {
-        if (w.type === "water") splashWater(b.position);
+        if (w.type === "water") splashLiquid(b.position, w.type);
       } else if (w.type === "explosive") {
         createExplosion(b.position, w.aoe, pierced, hit.headshot ? hit.zombie : null);
       } else {
@@ -1604,7 +1855,7 @@ function updateBullets(dt) {
         if (hit.zombie) hitZombie(hit.zombie, w.type, amount, dir, hit.headshot);
         if (hit.plant) damagePlant(hit.plant, amount);
         if (w.type === "acid") splashAcid(b.position);
-        if (w.type === "water") splashWater(b.position);
+        if (w.type === "water" || w.type === "honey") splashLiquid(b.position, w.type);
       }
     } else if (b.userData.life > 0 &&
         Math.abs(b.position.x) < terrain.size / 2 && Math.abs(b.position.z) < terrain.size / 2) {
@@ -1654,7 +1905,7 @@ function animate() {
 
   updateFpsCounter(time);
 
-  if (choosing) return;
+  if (choosing || packing) return;
   if (!controls.isLocked && !inShopZone) {
     renderer.render(scene, activeCamera());
     return;
@@ -1767,7 +2018,7 @@ function animate() {
   if (playerInThornyBush) {
     speedMult *= CONFIG.thornyBushSlowFactor;
   }
-  effectiveSpeed = CONFIG.speed * speedMult * stats.speed;
+  effectiveSpeed = (farm.riding ? FARM.vehicleSpeed : CONFIG.speed) * speedMult * stats.speed;
 
   for (let i = sanyaBullets.length - 1; i >= 0; i--) {
     const sb = sanyaBullets[i];
@@ -1790,7 +2041,7 @@ function animate() {
     const sdy = sb.position.y - (playerPos.y + 1.0);
     const sdz = sb.position.z - playerPos.z;
     if (!inShopZone && sdx * sdx + sdy * sdy + sdz * sdz < 2.25) {
-      hurtPlayer(sb.userData.damage);
+      hurtPlayer(sb.userData.damage, true);
       triggerDamageFlash(0.5);
       scene.remove(sb);
       sanyaBullets.splice(i, 1);
@@ -1868,11 +2119,15 @@ function animate() {
 
   if (_moveVec.lengthSq() > 0) {
     _nextPos.copy(playerPos).add(_moveVec);
-    let collision = hasNearbyTreeBlock(_nextPos.x, _nextPos.z, 0.3);
+    const padding = farm.riding ? .72 : .3;
+    let collision = hasNearbyTreeBlock(_nextPos.x, _nextPos.z, padding) ||
+      (distance(_nextPos, FARM.nest) < .72 + padding && distance(_nextPos, FARM.nest) < distance(playerPos, FARM.nest)) ||
+      (farm.hive && distance(_nextPos, FARM.hive) < .83 + padding && distance(_nextPos, FARM.hive) < distance(playerPos, FARM.hive));
     if (!collision) {
       const sdx = Math.abs(_nextPos.x - CONFIG.shopPos.x);
       const sdz = Math.abs(_nextPos.z - CONFIG.shopPos.z);
-      if (sdx < 3.75 + 0.4 && sdz < 3.25 + 0.4) collision = true;
+      const radius = farm.riding ? .85 : .4;
+      if (sdx < 3.75 + radius && sdz < 3.25 + radius) collision = true;
     }
     if (!collision) playerPos.add(_moveVec);
   }
@@ -1905,7 +2160,7 @@ function animate() {
     if (isShopOpen) closeShop();
   }
 
-  if (canJump && canMove) {
+  if (canJump && canMove && !farm.riding) {
     const walked = Math.hypot(playerPos.x - _prevPlayerPos.x, playerPos.z - _prevPlayerPos.z);
     stepDistance += walked;
     if (walked > 0.001 && (playerBush || bushAt(playerPos.x, playerPos.y, playerPos.z))) {
@@ -1918,11 +2173,13 @@ function animate() {
     }
   }
 
+  const seatHeight = farm.riding ? .43 : 0;
+  playerModel.position.y = seatHeight;
   if (viewMode !== "first") {
     _camEuler.setFromQuaternion(camera.quaternion);
     playerContainer.rotation.y = _camEuler.y;
     _camDirNorm.set(0, 0, 1).applyQuaternion(camera.quaternion);
-    _playerHead.set(playerPos.x, playerPos.y + CONFIG.camHeight3rd, playerPos.z);
+    _playerHead.set(playerPos.x, playerPos.y + seatHeight + CONFIG.camHeight3rd, playerPos.z);
 
     let camDist = CONFIG.camDist3rd;
     _camRay.set(_playerHead, _camDirNorm);
@@ -1932,14 +2189,17 @@ function animate() {
     }
     camDist = Math.min(camDist, terrain.groundHit(_playerHead, _camDirNorm, camDist, 0.25));
     if (viewMode === "front") {
-      camera.position.set(playerPos.x, playerPos.y + CONFIG.camHeight, playerPos.z);
+      camera.position.set(playerPos.x, playerPos.y + seatHeight + CONFIG.camHeight, playerPos.z);
       positionFrontCamera();
     } else {
       camera.position.copy(_playerHead).addScaledVector(_camDirNorm, camDist);
     }
 
     const isMoving = _moveVec.lengthSq() > 0.0001;
-    if (isMoving) {
+    if (farm.riding) {
+      playerParts.lLeg.rotation.x = 1.2;
+      playerParts.rLeg.rotation.x = 1.2;
+    } else if (isMoving) {
       const swing = stepSide * Math.cos(Math.PI * stepDistance / STEP_SPACING);
       playerParts.lLeg.rotation.x = swing;
       playerParts.rLeg.rotation.x = -swing;
@@ -1954,7 +2214,7 @@ function animate() {
     playerParts.lArm.rotation.set(1.51 + aimAngle, -pose.leftYaw, 0, "YXZ");
     playerParts.lArm.scale.y = pose.reach;
   } else {
-    camera.position.set(playerPos.x, playerPos.y + CONFIG.camHeight, playerPos.z);
+    camera.position.set(playerPos.x, playerPos.y + seatHeight + CONFIG.camHeight, playerPos.z);
     playerContainer.rotation.y = camera.rotation.y;
   }
 
@@ -2042,6 +2302,7 @@ function animate() {
     }
   }
 
+  updateFarm(dt);
   const growth = zombieGrowth(gameTimeSeconds);
   let nearest = null;
   let nearestDistance = 30;
@@ -2067,7 +2328,8 @@ function animate() {
     if (data.specialType === "fire") scorchNearbyPlants(z, dt);
     scaleZombie(data, growth);
     const oldHp = data.hp;
-    const waterSpeed = tickEffects(data, dt, effects.inPool(z.position), stats.duration, stats.damage);
+    const effectSpeed = tickEffects(data, dt, effects.inPool(z.position),
+      stats.duration, stats.damage, effects.inPool(z.position, "honey"));
     if (data.bushDmgCooldown > 0) data.bushDmgCooldown -= dt;
     const zInThornyBush = !variants[data.specialType]?.thornsImmune &&
       bushAt(z.position.x, z.position.y, z.position.z)?.isThorny;
@@ -2080,7 +2342,7 @@ function animate() {
       continue;
     }
     if (data.hp < oldHp) worldSound("zombieHurt", z.position);
-    const moveFactor = waterSpeed * (zInThornyBush ? CONFIG.thornyBushSlowFactor : 1);
+    const moveFactor = effectSpeed * (zInThornyBush ? CONFIG.thornyBushSlowFactor : 1);
     const grounded = data.velocityY <= 0 && z.position.y <= terrain.heightAt(z.position.x, z.position.z) + 0.001;
     data.velocityY -= CONFIG.gravity * dt;
     data.velocity.multiplyScalar(0.9 ** (dt * 60));
@@ -2113,7 +2375,7 @@ function animate() {
     else _zDirToPlayer.set(0, 0, 1);
 
     z.visible = dist < 122;
-    if (dist > 135 && data.specialType !== "wood" && !data.burn && !data.poison && !data.puddle) {
+    if (dist > 135 && z !== raider && data.specialType !== "wood" && !data.burn && !data.poison && !data.puddle) {
       removeZombie(z);
       zombies.splice(i, 1);
       continue;
@@ -2141,7 +2403,9 @@ function animate() {
     const atShopBorder =
       shopDx * shopDx + shopDz * shopDz < (CONFIG.shopRadius + 1.5) ** 2;
 
-    if (atShopBorder) {
+    if (z === raider) {
+      moveRaider(z, dt * moveFactor);
+    } else if (atShopBorder) {
       _zPushDir.set(shopDx, 0, shopDz);
       const pushLen = _zPushDir.length();
       if (pushLen > 0.0001) _zPushDir.divideScalar(pushLen);
@@ -2246,7 +2510,8 @@ function animate() {
             z.lookAt(_zLookTarget);
             if (z.userData.attackTimer <= 0) {
               if (!inShopZone) {
-                hurtPlayer(z.userData.damage);
+                const pushScale = farm.riding ? .45 : 1;
+                hurtPlayer(z.userData.damage, true);
                 triggerDamageFlash(0.5);
                 if (z.userData.specialType === "fire") {
                   burnTimer = CONFIG.burnDuration;
@@ -2255,10 +2520,10 @@ function animate() {
                 if (z.userData.specialType === "ice") {
                   slowTimer = CONFIG.slowDuration;
                 }
-                _knockDir.copy(_zDirToPlayer).multiplyScalar(data.attackPush);
+                _knockDir.copy(_zDirToPlayer).multiplyScalar(data.attackPush * pushScale);
                 _knockDir.y = 0;
                 playerKnockback.copy(_knockDir);
-                velocityY = Math.min(14, 9 * Math.sqrt(data.attackPush / 20));
+                velocityY = pushScale * Math.min(14, 9 * Math.sqrt(data.attackPush / 20));
                 canJump = false;
                 z.userData.attackTimer = CONFIG.zombieAttackCooldown;
               }
@@ -2386,6 +2651,7 @@ function animate() {
     pan = _audioOffset.subVectors(nearest.position, playerPos).dot(_audioRight) / Math.max(3, nearestDistance);
   }
   audio.updateGrowl(dt, nearestDistance, pan);
+  drawFarm(dt);
   effects.update(dt, gameTimeSeconds, zombies);
   audio.loop("weapon9", flameActive ? 1 : 0);
   audio.loop("burn", burning);

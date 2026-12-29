@@ -137,6 +137,9 @@ const recipes = {
   }),
 };
 
+const MUSIC_GAIN = 0.092;
+const clampVolume = value => Math.max(0, Math.min(100, Math.round(value)));
+
 const cooldown = { zombieHurt: 0.3, zombieDeath: 0.22, hurt: 0.27, rustle: 0.18 };
 
 export class GameAudio {
@@ -149,20 +152,24 @@ export class GameAudio {
     this.proximity = 0;
     this.loops = new Map();
     this.last = new Map();
-    this.volume = 75;
-    this.lastVolume = this.volume;
+    this.effectsVolume = 75;
+    this.musicVolume = 45;
+    this.lastMix = [this.effectsVolume, this.musicVolume];
   }
 
   get muted() {
-    return this.volume === 0;
+    return this.effectsVolume === 0 && this.musicVolume === 0;
   }
 
-  setVolume(percent) {
-    if (!Number.isFinite(percent)) return;
-    this.volume = Math.max(0, Math.min(100, Math.round(percent)));
-    if (!this.muted) this.lastVolume = this.volume;
-    if (this.output) {
-      this.output.gain.setTargetAtTime(this.volume / 100, this.ctx.currentTime, 0.015);
+  setVolumes(effects, music) {
+    if (!Number.isFinite(effects) || !Number.isFinite(music)) return;
+    this.effectsVolume = clampVolume(effects);
+    this.musicVolume = clampVolume(music);
+    if (!this.muted) this.lastMix = [this.effectsVolume, this.musicVolume];
+    if (this.ctx) {
+      const now = this.ctx.currentTime;
+      this.effectsGain.gain.setTargetAtTime(this.effectsVolume / 100, now, 0.015);
+      this.musicGain.gain.setTargetAtTime(MUSIC_GAIN * this.musicVolume / 100, now, 0.015);
     }
   }
 
@@ -191,7 +198,7 @@ export class GameAudio {
   }
 
   updateGrowl(dt, distance, pan) {
-    if (!this.ctx || this.muted || distance >= 30 || !this.clips.has("growl")) {
+    if (!this.ctx || !this.effectsVolume || distance >= 30 || !this.clips.has("growl")) {
       this.stopGrowl();
       return;
     }
@@ -231,10 +238,18 @@ export class GameAudio {
       const limiter = this.ctx.createDynamicsCompressor();
       limiter.threshold.value = -15;
       limiter.ratio.value = 7;
-      this.output = this.ctx.createGain();
-      this.output.gain.value = this.volume / 100;
-      this.master.connect(limiter).connect(this.output).connect(this.ctx.destination);
+      this.effectsGain = this.ctx.createGain();
+      this.effectsGain.gain.value = this.effectsVolume / 100;
+      this.master.connect(limiter).connect(this.effectsGain).connect(this.ctx.destination);
       this.loadClips("voices-and-tree.wav", recordings);
+      this.loadClips("bee.wav", { bee: [1, 3] });
+      this.loadClips("wheels.wav", { wheels: [1, 2] });
+      this.loadClips("honey-shot.wav", { weapon10: [1, 1] });
+      this.music = new Audio(new URL("../audio/music/sma_her_-_FART_PHONK_.m4a", import.meta.url).href);
+      this.music.loop = true;
+      this.musicGain = this.ctx.createGain();
+      this.musicGain.gain.value = MUSIC_GAIN * this.musicVolume / 100;
+      this.ctx.createMediaElementSource(this.music).connect(this.musicGain).connect(this.ctx.destination);
       this.loadClips("fire.wav", { burn: [1, 8] });
       this.loadClips("grass-steps.wav", { step: [6, 0.3] });
     }
@@ -242,7 +257,8 @@ export class GameAudio {
   }
 
   toggle() {
-    this.setVolume(this.muted ? this.lastVolume : 0);
+    if (this.muted) this.setVolumes(...this.lastMix);
+    else this.setVolumes(0, 0);
     return this.muted;
   }
 
@@ -281,7 +297,7 @@ export class GameAudio {
   }
 
   play(key, level = 1, pan = 0) {
-    if (!this.ctx || this.muted || level < 0.015) return;
+    if (!this.ctx || !this.effectsVolume || level < 0.015) return;
     if (!recipes[key] && !this.clips.has(key)) return;
     const now = this.ctx.currentTime;
     if (now - this.last.get(key) < (cooldown[key] ?? 0.028)) return;
@@ -294,7 +310,7 @@ export class GameAudio {
     if (!this.ctx || (!recipes[key] && !this.clips.has(key))) return;
     const active = this.loops.get(key);
     const now = this.ctx.currentTime;
-    if (level < 0.015 || this.muted) {
+    if (level < 0.015 || !this.effectsVolume) {
       if (!active) return;
       active.gain.gain.setTargetAtTime(0, now, 0.018);
       active.source.stop(now + 0.1);
@@ -306,7 +322,14 @@ export class GameAudio {
     }
   }
 
+  resumeMusic() {
+    this.music?.play().catch(error => {
+      if (error.name !== "AbortError") console.warn("Не вдалося запустити музику", error);
+    });
+  }
+
   stopLoops() {
+    this.music?.pause();
     this.stopGrowl();
     for (const key of this.loops.keys()) this.loop(key, 0);
   }

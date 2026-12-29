@@ -1,13 +1,13 @@
 import * as THREE from "three";
 import { terrain } from "./config.js";
-import { ACID } from "./combat.js";
+import { ACID, HONEY } from "./combat.js";
 
 const drop = new THREE.IcosahedronGeometry(1, 0);
 const transform = new THREE.Object3D();
 const color = new THREE.Color();
 const poolMaterial = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
-  uniforms: { time: { value: 0 }, fade: { value: 1 } },
+  uniforms: { honey: { value: 0 }, time: { value: 0 }, fade: { value: 1 } },
   vertexShader: `
     varying vec2 p;
     void main() {
@@ -16,20 +16,20 @@ const poolMaterial = new THREE.ShaderMaterial({
     }`,
   fragmentShader: `
     varying vec2 p;
-    uniform float time, fade;
+    uniform float time, fade, honey;
     void main() {
       float d = length(p);
       if (d > 1.) discard;
       float ripples = sin(23.*d - 5.*time + sin(p.x*12.) + cos(p.y*9.));
       vec3 acid = mix(vec3(.11,.42,.015), vec3(.54,.96,.04), .45+.3*ripples);
       acid = mix(acid, vec3(.84,1.,.24), smoothstep(.9,1.,d));
-      gl_FragColor = vec4(acid, fade * .84);
+      vec3 amber = mix(vec3(.91,.31,.01), vec3(1.,.79,.09), .46+.25*ripples+.3*smoothstep(.84,1.,d));
+      gl_FragColor = vec4(mix(acid, amber, honey), fade * .84);
       #include <colorspace_fragment>
     }`,
 });
 
-function createPool(x, z) {
-  const r = ACID.radius;
+function createPool(x, z, r) {
   const width = 2 * Math.ceil(r) + 2;
   const geo = new THREE.PlaneGeometry(width, width, width, width).rotateX(-Math.PI / 2);
   const { position, uv } = geo.attributes;
@@ -100,15 +100,17 @@ export function createEffects(scene) {
     },
     impact(pos, type) {
       const { x, y, z } = pos;
-      if (type === "acid") {
-        const mesh = createPool(x, z);
+      if (type === "acid" || type === "honey") {
+        const { life, radius } = type === "honey" ? HONEY : ACID;
+        const mesh = createPool(x, z, radius);
+        mesh.material.uniforms.honey.value = Number(type === "honey");
         scene.add(mesh);
-        pools.push({ x, z, mesh, life: ACID.life });
+        pools.push({ x, z, mesh, life, radius, type });
       }
       splashes.push({ x, y, z, type, age: 0 });
     },
-    inPool(pos) {
-      return pools.some(p => (pos.x - p.x) ** 2 + (pos.z - p.z) ** 2 <= ACID.radius ** 2)
+    inPool(pos, type = "acid") {
+      return pools.some(p => p.type === type && (pos.x - p.x) ** 2 + (pos.z - p.z) ** 2 <= p.radius ** 2)
         && pos.y <= terrain.heightAt(pos.x, pos.z) + 0.12;
     },
     flame(start, direction, length, time) {
@@ -139,19 +141,19 @@ export function createEffects(scene) {
           const radius = s.age * (acid ? 11 : 5) * (0.6 + (j % 4) * 0.13);
           const y = s.y + s.age * (2 + j % 5 - 14 * s.age);
           put(sparks, s.x + Math.sin(2.4 * j) * radius, y, s.z + Math.cos(2.4 * j) * radius,
-            0.09 * (1 - s.age / 0.42), acid ? 0xc2ff32 : 0x75dfff);
+            0.09 * (1 - s.age / 0.42), acid ? 0xc2ff32 : s.type === "honey" ? 0xffbb16 : 0x75dfff);
         }
       }
       for (const z of zombies) {
         if (!z.visible) continue;
-        const { burn, poison, puddle, slow, offset } = z.userData;
-        if (!(burn || poison || puddle || slow)) continue;
+        const { burn, poison, puddle, slow, sticky, honey, offset } = z.userData;
+        if (!(burn || poison || puddle || slow || sticky || honey)) continue;
         for (let j = 0; j < 12 && sparks.count < 900; j++) {
           const fire = burn && (j % 2 || !(poison || puddle));
           const phase = (time * (fire ? 1.8 : 0.95) + offset + j / 12) % 1;
           const angle = j * 2.4 + time;
           const size = z.scale.x;
-          const tint = fire ? (j % 3 ? 0xff7419 : 0xffdb45) : poison || puddle ? 0xbaff25 : 0x65dbff;
+          const tint = fire ? (j % 3 ? 0xff7419 : 0xffdb45) : poison || puddle ? 0xbaff25 : sticky || honey ? 0xffb718 : 0x65dbff;
           put(sparks, z.position.x + Math.sin(angle) * 0.44 * size,
             z.position.y + (0.18 + phase * 1.9) * size, z.position.z + Math.cos(angle) * 0.44 * size,
             (fire ? 0.15 : 0.085) * (1 - phase) * size, tint);

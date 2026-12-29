@@ -158,7 +158,7 @@ export const weapons = {
   7: {
     name: "ACID CANNON", shortName: "ACID",
     hint: "Пряме влучання й отрута. Роз’їдає залізо та алюміній.",
-    type: "acid", color: 0xb4ff35, price: 1800,
+    type: "acid", color: 0xb4ff35, price: 2000,
     damage: 45, speed: 47, spread: 0, count: 1, delay: 700,
     magSize: 8, ammoPrice: 150, reloadTime: 2.1,
     pose: grip(0.395, 0.54, 1.28),
@@ -179,6 +179,14 @@ export const weapons = {
     magSize: 100, ammoPrice: 90, reloadTime: 2.5,
     pose: grip(0.395, 0.54, 1.28),
   },
+  10: {
+    name: "HONEY CANNON", shortName: "HONEY",
+    hint: "Після купівлі потрапить у рюкзак [B]. Стріляє лише медом із вулика. Липка калюжа сповільнює навіть металевих зомбі.",
+    type: "honey", color: 0xffbd21, price: 1350,
+    damage: 10, speed: 54, spread: 0, count: 1, delay: 460,
+    magSize: 8, ammoPrice: null, reloadTime: 1.7,
+    pose: grip(0.395, 0.54, 1.28),
+  },
 };
 
 export const WEAPON_COUNT = Object.keys(weapons).length;
@@ -194,4 +202,5 @@ export const tpsOffsets = {
   7: new THREE.Vector3(0, -0.845, -0.14),
   8: new THREE.Vector3(0, -0.845, -0.14),
   9: new THREE.Vector3(0, -0.845, -0.14),
+  10: new THREE.Vector3(0, -0.845, -0.14),
 };
